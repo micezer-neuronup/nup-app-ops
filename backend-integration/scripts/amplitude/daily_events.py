@@ -166,6 +166,78 @@ def process_event_batch(batch, cursor):
     template = "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, NOW())"
     execute_values(cursor, insert_events_query, events_to_insert, template=template)
 
+# ────── Centre profile (Amplitude group properties → analytics.center_profile, migration 013) ───────────────────────────────────
+# ─── Every event carries the properties of its centre (event.group_properties.center_id.<id>). We keep, per centre, the snapshot of
+# ─── its latest event of the day and write it once per day. Only the fields we use: no identifying data (cif, name, address...).
+# ─── Also used by scripts/amplitude/profile_backfill.py (first load from older days).
+PROFILE_FIELDS = {
+    # column: (Amplitude property, type)
+    'num_employees': ('num_employees', 'int'),
+    'num_patients': ('num_patients', 'int'),
+    'parent_id': ('parent_id', 'text'),
+    'center_type': ('type', 'text'),
+    'country_code': ('country_code', 'text'),
+    'company_specialty': ('company_specialty', 'text'),
+    'has_extra_professionals': ('has_extra_professionals', 'int'),
+    'subscription_kind': ('subscription_kind', 'text'),
+    'subscription_interval': ('subscription_interval', 'text'),
+    'subscription_status': ('subscription_status', 'text'),
+    'subscription_features': ('subscription_features', 'text'),
+    'subscription_current_period_end': ('subscription_current_period_end', 'ts'),
+    'subscription_canceled_at': ('subscription_canceled_at', 'ts'),
+    'first_subscription_created_at': ('first_subscription_created_at', 'ts'),
+    'last_company_login': ('last_company_login', 'ts'),
+}
+PROFILE_COLUMNS = list(PROFILE_FIELDS)
+
+def _profile_value(raw, kind):
+    if raw is None: return None
+    text = str(raw).strip()
+    if text == '' or text.lower() in ('undefined', 'null', 'none'): return None
+    if kind == 'int':
+        try: return int(float(text))
+        except ValueError: return None
+    if kind == 'ts':
+        try: return datetime.strptime(text[:19], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            try: return datetime.strptime(text[:10], "%Y-%m-%d")
+            except ValueError: return None
+    return text
+
+def collect_center_profile(event, acc):
+    """Keeps in acc {center_id: (event_time, row)} the snapshot of the latest event of each centre."""
+    centers = (event.get('group_properties') or {}).get('center_id')
+    event_time = event.get('event_time')
+    if not isinstance(centers, dict) or not event_time:
+        return
+    for center_id, props in centers.items():
+        center_id = str(center_id)
+        if not center_id.isdigit() or not isinstance(props, dict):
+            continue
+        current = acc.get(center_id)
+        if current and current[0] >= event_time:
+            continue
+        acc[center_id] = (event_time, {col: _profile_value(props.get(src), kind) for col, (src, kind) in PROFILE_FIELDS.items()})
+
+def upsert_center_profiles(cursor, acc):
+    """Writes the snapshots: never with an older one (seen_at) and only when something changed. Returns the rows written."""
+    if not acc:
+        return 0
+    rows = [(cid, *[row[c] for c in PROFILE_COLUMNS], _profile_value(seen, 'ts') or datetime.utcnow())
+            for cid, (seen, row) in acc.items()]
+    cols = ', '.join(PROFILE_COLUMNS)
+    excluded = ', '.join(f'EXCLUDED.{c}' for c in PROFILE_COLUMNS)
+    current = ', '.join(f'center_profile.{c}' for c in PROFILE_COLUMNS)
+    updates = ', '.join(f'{c} = EXCLUDED.{c}' for c in PROFILE_COLUMNS)
+    execute_values(cursor, f"""
+        INSERT INTO analytics.center_profile (center_id, {cols}, seen_at)
+        VALUES %s
+        ON CONFLICT (center_id) DO UPDATE SET {updates}, seen_at = EXCLUDED.seen_at, updated_at = NOW()
+        WHERE EXCLUDED.seen_at >= center_profile.seen_at
+          AND ({current}) IS DISTINCT FROM ({excluded})
+    """, rows, page_size=len(rows))  # one statement, so rowcount is the total
+    return cursor.rowcount
+
 def to_ts(time_str):
     return datetime.strptime(time_str, "%Y%m%dT%H").strftime("%Y-%m-%d %H:%M:%S")
 
@@ -427,9 +499,11 @@ if __name__ == "__main__":
             event_batch = []
             BATCH_SIZE = 5000
             total_processed = 0
+            profiles = {}
 
             for event in fetch_stream_events(start_str, end_str):
                  event_batch.append(event)
+                 collect_center_profile(event, profiles)
                  total_processed += 1
             #
                  if len(event_batch) >= BATCH_SIZE:
@@ -438,6 +512,9 @@ if __name__ == "__main__":
             #
             if event_batch:
                  process_event_batch(event_batch, cursor)
+
+            changed = upsert_center_profiles(cursor, profiles)
+            print(f"[INFO] [AMPLITUDE] Center profiles | seen={len(profiles)} | changed={changed}")
 
             conn.commit()
 

@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from shared.ops_filter import load_center_access
 from shared.scoring import fetch_usage, WINDOW_DAYS, COOLDOWN_DAYS
 from shared.ai_brief import brief_enabled, fetch_context, write_briefs
+from shared.plans import (load_center_plans, fetch_plan_usage, fetch_professionals, offer_for, plan_details, NO_PLAN)
 import sessions.pool as pool
 from sessions.pool import build_scored_pool, fetch_session_extras, thresholds
 from sessions.brief import generate_brief, signature
@@ -58,12 +59,11 @@ CALIBRATION = [
     ("Mínimo (finalizadas, días)", ("MIN_SESSIONS", "MIN_SESSION_DAYS"), [(10, 3), (20, 5), (30, 8), (50, 10), (80, 15)]),
     ("Revisar (percentil mínimo)", ("REVIEW_MIN_PERCENTILE",), [(0.0,), (0.3,), (0.5,), (0.6,), (0.7,), (0.85,)]),
     ("Uso alto (percentil)", ("TOP_PERCENTILE",), [(0.95,), (0.97,), (0.98,), (0.99,)]),
-    ("Riesgo (mín. mes anterior, hasta % del anterior)", ("CHURN_MIN_PREVIOUS", "CHURN_DROP"),
-     [(20, 0.5), (40, 0.5), (40, 0.4), (60, 0.4), (60, 0.3), (100, 0.3)]),
+    ("Uso alto (finalización mín.)", ("HIGH_USE_MIN_COMPLETION",), [(0.0,), (0.4,), (0.5,), (0.6,), (0.7,)]),
     ("Adopción (mín. iniciadas, finalización máx.)", ("ADOPTION_MIN_STARTED", "ADOPTION_MAX_RATIO"),
      [(20, 0.25), (40, 0.2), (40, 0.15), (60, 0.15), (60, 0.1), (100, 0.1)]),
 ]
-KIND_ORDER = ("access_review", "churn", "adoption", "high_use")
+KIND_ORDER = ("access_review", "adoption", "high_use")
 
 
 def count_by_kind(scored):
@@ -75,7 +75,7 @@ def count_by_kind(scored):
 
 
 def run_calibration(usage, extras, access):
-    log("Calibración (Revisar / Riesgo / Adopción / Uso alto = total):")
+    log("Calibración (Revisar / Adopción / Uso alto = total):")
     for title, names, options in CALIBRATION:
         current = tuple(getattr(pool, n) for n in names)
         log(f"  {title}:")
@@ -84,7 +84,7 @@ def run_calibration(usage, extras, access):
                 setattr(pool, n, v)
             c = count_by_kind(build_scored_pool(usage, extras, access))
             mark = "*" if values == current else " "
-            log(f"   {mark} {', '.join(str(v) for v in values):>10} → {c['access_review']:4} / {c['churn']:4} / "
+            log(f"   {mark} {', '.join(str(v) for v in values):>10} → {c['access_review']:4} / "
                 f"{c['adoption']:4} / {c['high_use']:4} = {sum(c.values())}")
         for n, v in zip(names, current):
             setattr(pool, n, v)
@@ -107,16 +107,16 @@ def get_db_connection():
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ACTION = {
     'high_use': "Contactar para conocer sus necesidades.",
-    'churn': "Contactar para entender qué ha cambiado.",
     'adoption': "Contactar para ver si tienen alguna dificultad con las sesiones.",
     'access_review': "Revisar su suscripción antes de contactar.",
 }
 
 
 def build_justification(r):
+    action = f"Contactar para ofrecer {r['offer']}." if r["offer"] else ACTION[r['kind']]
     return (
         f"{r['track_reason']}. {r['total_sessions']} sesiones finalizadas en {WINDOW_DAYS} días "
-        f"({r['active_days']} días con sesiones). {ACTION[r['kind']]}"
+        f"({r['active_days']} días con sesiones). {action}"
     )
 
 
@@ -141,18 +141,36 @@ def build_trigger_details(r):
         "track_reason": r["track_reason"],
         "access": r["access"],
         "check_reasons": r["check_reasons"],
+        **plan_details(r["plan"], r["offer"], r["offer_reasons"]),
         **thresholds(),
     }
+
+
+# ────── Plan and offer ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+# ── Every center gets its plan (shared/plans.py). Only high_use gets an offer: it uses sessions (so activities) a lot and
+# ── finishes them; adoption and access_review are not a sale.
+# ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+def attach_plans(cursor, scored, access):
+    plans = load_center_plans(cursor, access, scored.keys())
+    selling = [cid for cid, r in scored.items() if r["kind"] == 'high_use' and r["eligible"]]
+    plan_usage = fetch_plan_usage(cursor, selling)
+    professionals = fetch_professionals(cursor, selling)
+    for cid, r in scored.items():
+        r["plan"] = plans.get(cid, NO_PLAN)
+        r["offer"], r["offer_reasons"] = None, []
+        if cid in selling:
+            u = {**plan_usage.get(cid, {}), "activities": max(plan_usage.get(cid, {}).get("activities", 0), r["total_sessions"])}
+            r["offer"], r["offer_reasons"] = offer_for(r["plan"], professionals.get(cid), u, high_use=True)
 
 
 # ────── Sessions detection ──────────────────────────────────────────────────────────────────────────────────────────────────────
 # ── load_center_access gives the access level of every center (see shared/ops_filter.py). If the Ops API fails it raises
 # ── and the run stops without writing anything. The feature is not used: sessions are not a feature.
 # ── fetch_usage gets the finished sessions of the window; fetch_session_extras the started, assigned, home and patients.
-# ── build_scored_pool gives every center one kind: access_review, churn, adoption or high_use (see sessions/pool.py).
+# ── build_scored_pool gives every center one kind: access_review, adoption or high_use (see sessions/pool.py).
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 # ── With --dry-run we only print the counts and the top candidates, nothing is written (--calibrate: see Calibration).
-# ── One open opportunity per center: its kind can change from one week to the next (e.g. high_use → churn), so a pending
+# ── One open opportunity per center: its kind can change from one week to the next (e.g. high_use → adoption), so a pending
 # ── one that is still eligible is refreshed with the new kind. Completed ones (inside the cooldown) are refreshed but never
 # ── expired. A pending one that is not eligible anymore goes to 'expired'.
 # ── New opportunities: eligible centers without a pending one and without one completed in the last COOLDOWN_DAYS.
@@ -169,6 +187,7 @@ def run_sessions_detection(dry_run=False, dry_run_brief=False, calibrate=False):
         extras = fetch_session_extras(cursor)
 
         scored = build_scored_pool(usage, extras, access)
+        attach_plans(cursor, scored, access)
         eligible = sorted(
             (cid for cid, r in scored.items() if r["eligible"]),
             key=lambda cid: scored[cid]["score"], reverse=True
@@ -190,7 +209,7 @@ def run_sessions_detection(dry_run=False, dry_run_brief=False, calibrate=False):
                 log(f"  centro {cid}: score {r['score']} ({r['kind']}/{r['priority']}) "
                     f"finalizadas {r['total_sessions']}, iniciadas {r['sessions_started']}, asignadas {r['sessions_assigned']}, "
                     f"días {r['active_days']}, recientes {r['sessions_recent']} vs previas {r['sessions_previous']} "
-                    f"| acceso {r['access']} | {r['track_reason']}")
+                    f"| acceso {r['access']} | {r['track_reason']} | plan {r['plan']['label']} | oferta {r['offer'] or '-'}")
             if dry_run_brief:
                 if not brief_enabled():
                     log("Briefs IA: sin OPENROUTER_API_KEY", "WARN")

@@ -22,7 +22,6 @@ def signature(r):
 KIND_TEXT = {
     "high_use": "Es uno de los clientes que más usa las sesiones. No se le ofrece nada concreto: el objetivo es entender "
                 "sus necesidades (más profesionales, más pacientes, otro plan…).",
-    "churn": "Su uso de sesiones ha caído mucho en el último mes. Es un caso de retención: entender qué ha cambiado.",
     "adoption": "Inicia muchas sesiones pero termina pocas. Es un caso de adopción: entender si tienen alguna dificultad.",
     "access_review": "Usa las sesiones, pero su suscripción no está verificada.",
 }

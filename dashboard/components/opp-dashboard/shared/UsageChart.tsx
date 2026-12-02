@@ -8,6 +8,8 @@ const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL || "";
 export interface UsagePoint {
   date: string; // YYYY-MM-DD
   tests: number;
+  // Segunda serie (solo Retención: actividades iniciadas o descargadas); null en el resto de módulos
+  secondary?: number | null;
   recent: boolean; // últimos 30 días (los que cuentan como "recientes" en la tendencia)
 }
 
@@ -20,29 +22,43 @@ const toDayKey = (d: string) => {
 const fmtDay = (key: string) =>
   new Date(`${key}T00:00:00`).toLocaleDateString("es", { day: "numeric", month: "short" });
 
-function UsageTooltip({ active, payload, one, many }: { active?: boolean; payload?: any[]; one: string; many: string }) {
+function UsageTooltip({
+  active, payload, one, many, secondary,
+}: {
+  active?: boolean;
+  payload?: any[];
+  one: string;
+  many: string;
+  secondary?: { one: string; many: string };
+}) {
   if (!active || !payload?.length) return null;
   const p = payload[0].payload as UsagePoint;
   return (
     <div className="rounded-md border border-border bg-popover px-3 py-1.5 text-sm text-popover-foreground shadow-md">
       <span className="font-semibold">{fmtDay(p.date)}</span>
       <span className="text-foreground/70"> · {p.tests} {p.tests === 1 ? one : many}</span>
+      {secondary && typeof p.secondary === "number" && (
+        <span className="text-foreground/70"> · {p.secondary} {p.secondary === 1 ? secondary.one : secondary.many}</span>
+      )}
     </div>
   );
 }
 
 // Uso por día de los últimos 60 días del centro (GET /api/opportunities/:id/usage): tests o sesiones según el módulo.
 // one / many: unidad en singular y plural ("test" / "tests", "sesión" / "sesiones")
+// secondary: segunda serie del endpoint (Retención: actividades), en una línea discontinua
 export function UsageChart({
   opportunityId,
   detectedAt,
   one = "test",
   many = "tests",
+  secondary,
 }: {
   opportunityId: number;
   detectedAt?: string;
   one?: string;
   many?: string;
+  secondary?: { one: string; many: string };
 }) {
   const [data, setData] = useState<UsagePoint[] | null>(null);
   const [error, setError] = useState(false);
@@ -82,7 +98,8 @@ export function UsageChart({
   if (!data) {
     return <div className="h-[180px] rounded-md bg-muted/40 animate-pulse" aria-label="Cargando actividad" />;
   }
-  if (!data.some((p) => p.tests > 0)) {
+  const hasSecondary = !!secondary && data.some((p) => typeof p.secondary === "number");
+  if (!data.some((p) => p.tests > 0 || (hasSecondary && (p.secondary ?? 0) > 0))) {
     return <p className="text-sm text-foreground/60 py-6 text-center">Sin actividad registrada.</p>;
   }
 
@@ -115,7 +132,7 @@ export function UsageChart({
             />
             <YAxis allowDecimals={false} tick={axisTick} tickLine={false} axisLine={false} width={28} />
             <Tooltip
-              content={<UsageTooltip one={one} many={many} />}
+              content={<UsageTooltip one={one} many={many} secondary={hasSecondary ? secondary : undefined} />}
               cursor={{ stroke: "var(--muted-foreground)", strokeWidth: 1, strokeDasharray: "4 4" }}
             />
             {showDetected && (
@@ -124,6 +141,18 @@ export function UsageChart({
                 stroke="var(--muted-foreground)"
                 strokeDasharray="4 4"
                 label={{ value: "Detectada", position: "top", fill: "var(--muted-foreground)", fontSize: 12 }}
+              />
+            )}
+            {hasSecondary && (
+              <Line
+                dataKey="secondary"
+                type="monotone"
+                stroke="#f59e0b"
+                strokeWidth={1.5}
+                strokeDasharray="4 3"
+                dot={false}
+                activeDot={{ r: 3, fill: "#f59e0b", stroke: "var(--card)", strokeWidth: 2 }}
+                isAnimationActive={false}
               />
             )}
             <Line
@@ -160,6 +189,12 @@ export function UsageChart({
           <span className="h-0.5 w-4 rounded-full bg-[#0091ad] dark:bg-[#00a4c2]" aria-hidden />
           Últimos 30 días
         </span>
+        {hasSecondary && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-0 w-4 border-t-2 border-dashed border-amber-500" aria-hidden />
+            {secondary!.many[0].toUpperCase() + secondary!.many.slice(1)}
+          </span>
+        )}
       </p>
 
       {/* Versión en tabla para lectores de pantalla */}

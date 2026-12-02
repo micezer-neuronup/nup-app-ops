@@ -12,8 +12,11 @@ PREFIX = 'sessions'
 
 # ────── Script configuration ────────────────────────────────────────────────────────────────────────────────────────────────────
 # ── TOP_PERCENTILE: high_use = verified customers at or above this percentile of the score (0.97 = top 3%).
-# ── CHURN_MIN_PREVIOUS / CHURN_DROP: churn = at least CHURN_MIN_PREVIOUS finished sessions in the previous TREND_DAYS
-# ──   and the last TREND_DAYS at or below CHURN_DROP of that (0.4 = a drop of 60% or more).
+# ── HIGH_USE_MIN_COMPLETION: high_use also needs finished/started at or above this (02/12/2026): a center that starts a lot
+# ──   but leaves half of them unfinished doesn't really use sessions a lot. In dev (Oct 2026) the customers over the floor
+# ──   finish between 67% and 75% (10th to 90th percentile).
+# ── The churn kind (drop of finished sessions against the previous month) was removed on 18/11/2026: the risk of churn is now
+# ──   the Retention module (scripts/opportunities/retention/), with the profile risk of Product, the invoices and the usage.
 # ── ADOPTION_MIN_STARTED / ADOPTION_MAX_RATIO: adoption = at least ADOPTION_MIN_STARTED started sessions in the window
 # ──   and finished/started at or below ADOPTION_MAX_RATIO (in production the worst 10% is around 0.22).
 # ── MIN_SESSIONS / MIN_SESSION_DAYS: floor of this module (finished sessions in the window, on at least that many days).
@@ -29,8 +32,7 @@ PREFIX = 'sessions'
 MIN_SESSIONS = 30
 MIN_SESSION_DAYS = 8
 TOP_PERCENTILE = 0.97
-CHURN_MIN_PREVIOUS = 40
-CHURN_DROP = 0.4
+HIGH_USE_MIN_COMPLETION = 0.5
 ADOPTION_MIN_STARTED = 40
 ADOPTION_MAX_RATIO = 0.15
 REVIEW_MIN_PERCENTILE = 0.5
@@ -76,9 +78,8 @@ def with_extras(u, extra):
 # ── One kind per center, the first that applies (the most urgent one goes first):
 # ──   trial access only → skipped (trials are not opportunities).
 # ──   access_review: uses sessions over the floor without verified access (Revisar, with its access reason).
-# ──   churn: verified customer whose finished sessions dropped CHURN_DROP or more (Riesgo).
 # ──   adoption: verified customer that starts a lot but finishes few (Adopción).
-# ──   high_use: verified customer in the top TOP_PERCENTILE of the score (Uso alto).
+# ──   high_use: verified customer in the top TOP_PERCENTILE of the score that finishes most of what it starts (Uso alto).
 # ── The score is computed for every center against the verified ones over the floor, so the percentile means
 # ── "compared with the customers that use sessions".
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -95,11 +96,6 @@ def passes_floor(r):
 
 def uses_sessions(r):
     return passes_floor(r) or r["sessions_started"] >= ADOPTION_MIN_STARTED
-
-
-def is_churn(r):
-    previous, recent = r["sessions_previous"], r["sessions_recent"]
-    return previous >= CHURN_MIN_PREVIOUS and recent <= previous * CHURN_DROP
 
 
 def is_adoption(r):
@@ -138,20 +134,20 @@ def build_scored_pool(usage, extras, access):
             r["eligible"] = r["eligible"] and r["score_percentile"] >= REVIEW_MIN_PERCENTILE
             r["check_reasons"] = [ACCESS_REASONS[r["access"]]]
             r["track_reason"] = REASON_TEXT[r["check_reasons"][0]]
-        elif is_churn(r):
-            drop = round(100 * (1 - r["sessions_recent"] / r["sessions_previous"]))
-            r["kind"] = 'churn'
-            r["eligible"] = True
-            r["track_reason"] = f"Sus sesiones finalizadas han caído un {drop}% en el último mes"
         elif is_adoption(r):
             r["kind"] = 'adoption'
             r["track_reason"] = f"Termina solo el {round(100 * r['completion_rate'])}% de las sesiones que inicia"
         else:
             r["kind"] = 'high_use'
-            r["eligible"] = r["eligible"] and r["score_percentile"] >= TOP_PERCENTILE
+            top = r["score_percentile"] >= TOP_PERCENTILE
+            completes = r["completion_rate"] is not None and r["completion_rate"] >= HIGH_USE_MIN_COMPLETION
+            r["eligible"] = r["eligible"] and top and completes
             r["priority"] = 'alta' if r["eligible"] else None
-            r["track_reason"] = (f"Uso de sesiones en el top {top_pct}% de clientes" if r["eligible"]
-                                 else "Uso de sesiones por debajo del top de clientes")
+            r["track_reason"] = (
+                f"Uso de sesiones en el top {top_pct}% de clientes y termina el "
+                f"{round(100 * r['completion_rate'])}% de las que inicia" if r["eligible"]
+                else "Uso de sesiones en el top de clientes, pero termina menos de la mitad" if top
+                else "Uso de sesiones por debajo del top de clientes")
         if not r["eligible"] and r["kind"] != 'high_use':
             r["priority"] = None
     return scored
@@ -164,8 +160,7 @@ def thresholds():
         "min_sessions": MIN_SESSIONS,
         "min_active_days": MIN_SESSION_DAYS,
         "top_percentile": TOP_PERCENTILE,
-        "churn_min_previous": CHURN_MIN_PREVIOUS,
-        "churn_drop": CHURN_DROP,
+        "high_use_min_completion": HIGH_USE_MIN_COMPLETION,
         "adoption_min_started": ADOPTION_MIN_STARTED,
         "adoption_max_ratio": ADOPTION_MAX_RATIO,
         "review_min_percentile": REVIEW_MIN_PERCENTILE,

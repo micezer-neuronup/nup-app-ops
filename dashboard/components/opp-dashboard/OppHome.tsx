@@ -3,17 +3,16 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
-import {
-  ArrowRight, CircleDot, Hourglass, Layers, Trophy, CalendarDays, CalendarRange, CalendarClock,
-  type LucideIcon,
-} from "lucide-react";
+import { ResponsiveContainer, AreaChart, Area, Tooltip } from "recharts";
+import { ArrowRight, Hourglass, Inbox, Layers, Sparkles, UserCheck, CheckCircle2, Trophy, ArrowUpCircle, type LucideIcon } from "lucide-react";
+import { planOf } from "./shared/PlanInfo";
+import { parseTrigger } from "./shared/types";
+import { isManaged } from "./cases";
 import { OPP_MODULES, type OppModule } from "./modules";
 import { OppHeader } from "./shared/OppHeader";
-import { Tag, TONE_STYLES, type TagTone } from "./shared/Tag";
 import type { ModuleConfig } from "./shared/moduleConfig";
 // Configuración de tablero de cada módulo activo (pestañas, producto…): la home cuenta con los mismos filtros
-import { MODULE_CONFIGS } from "./moduleConfigs";
+import { MODULE_CONFIGS, productsOf } from "./moduleConfigs";
 
 const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL || "";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -31,244 +30,158 @@ interface ModuleStats {
   converted: number;
   new7d: number;
   new30d: number;
-  new60d: number;
 }
 
-type PeriodKey = "new7d" | "new30d" | "new60d";
-type StatDef = { key: string; label: string; tone: TagTone; icon: LucideIcon; title?: string };
-
-const PERIOD_STATS: (StatDef & { key: PeriodKey })[] = [
-  { key: "new7d", label: "7 días", title: "Creadas en los últimos 7 días", tone: "cyan", icon: CalendarDays },
-  { key: "new30d", label: "30 días", title: "Creadas en los últimos 30 días", tone: "cyan", icon: CalendarRange },
-  { key: "new60d", label: "60 días", title: "Creadas en los últimos 60 días", tone: "cyan", icon: CalendarClock },
-];
-
-const sectionTitle = "text-[11px] font-semibold uppercase tracking-wider text-foreground/55 shrink-0";
-// Los prefijos [@media(min-height:1000px)]: recuperan los tamaños grandes en pantallas altas
 const fmtDay = (d: Date) => d.toLocaleDateString("es", { day: "numeric", month: "short" });
 
-// Estado actual: total + una fila por pestaña del módulo (+ convertidas en Assessment)
-function currentStats(config: ModuleConfig): StatDef[] {
-  return [
-    { key: "total", label: "Total", tone: "neutral", icon: Layers },
-    ...config.tabs.map((t) => ({
-      key: t.key,
-      label: t.label,
-      tone: (t.key === "reviewed" ? "green" : "cyan") as TagTone,
-      icon: t.icon,
-      title: t.hint,
-    })),
-    ...(config.showConverted ? [{ key: "converted", label: "Convertidas", tone: "cyan" as TagTone, icon: Trophy }] : []),
-  ];
-}
+// ---------- HOME COMPACTA (02/12/2026) ----------
+// Arriba, el estado general (pendientes, nuevas, con oferta de plan, asignadas, revisadas, convertidas).
+// Debajo, los 4 módulos principales (Ampliar plan, Uso alto, Retención, Adopción) en tarjetas iguales, y en una fila pequeña
+// los secundarios: Revisar (centros que seguramente pagan pero no están bien registrados) y los que están por llegar.
+// Todo visible sin scroll; las explicaciones salen al pasar el ratón. Gestionadas es el botón de la cabecera.
+// Se pide todo en una sola llamada (todos los productos) y cada módulo cuenta con los filtros de sus pestañas.
 
-const statValue = (stats: ModuleStats | null, key: string) =>
-  !stats ? "—" : key === "total" ? stats.total : key === "converted" ? stats.converted : stats.counts[key] ?? 0;
-
-// ---------- ESTADO ACTUAL: lista vertical ----------
-function StatusList({ stats, config }: { stats: ModuleStats | null; config: ModuleConfig }) {
-  return (
-    <div className="flex flex-col gap-2 min-w-0 min-h-0">
-      <h3 className={sectionTitle}>Estado actual</h3>
-      <ul className="flex-1 grid auto-rows-[minmax(2rem,1fr)] divide-y divide-border/70 rounded-md border border-border bg-muted/20">
-        {currentStats(config).map((d) => {
-          const Icon = d.icon;
-          const t = TONE_STYLES[d.tone];
-          return (
-            <li key={d.key} title={d.title} className="group/tag flex items-center justify-between gap-3 px-3 min-h-0">
-              <span className={`flex items-center gap-2 min-w-0 text-[13px] [@media(min-height:1000px)]:text-sm text-foreground/75`}>
-                <Icon className={`h-4 w-4 shrink-0 text-foreground/50 transition-colors ${t.hoverIcon}`} />
-                <span className="truncate">{d.label}</span>
-              </span>
-              <span className={`text-lg [@media(min-height:1000px)]:text-xl font-bold tabular-nums text-foreground`}>{statValue(stats, d.key)}</span>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
-}
-
-// ---------- NUEVAS: tile compacto ----------
-function PeriodTile({ def, value }: { def: StatDef; value: number | null }) {
-  const Icon = def.icon;
-  const t = TONE_STYLES[def.tone];
-  return (
-    <div
-      title={def.title}
-      className={`group/tag flex flex-col justify-between min-w-0 rounded-md border border-border bg-muted/20 px-2.5 py-1.5 h-[52px] [@media(min-height:1000px)]:h-[68px] [@media(min-height:1000px)]:py-2 transition-colors ${t.hoverBorder}`}
-    >
-      <span className="flex items-center gap-1.5 text-xs font-medium text-foreground/70 truncate">
-        <Icon className={`h-3.5 w-3.5 shrink-0 text-foreground/50 transition-colors ${t.hoverIcon}`} />
-        {def.label}
-      </span>
-      <span className={`text-lg [@media(min-height:1000px)]:text-2xl font-bold leading-none tabular-nums text-foreground`}>{value ?? "—"}</span>
-    </div>
-  );
-}
-
-// ---------- GRÁFICO DE LÍNEA (Recharts): nuevas por día (últimos 30 días) ----------
-// El color sale de currentColor para seguir el tema (#0091ad en claro, #00a4c2 en oscuro)
+// ---------- GRÁFICO MÍNIMO (Recharts): nuevas por día, últimos 30 días, sin ejes ----------
 function ChartTooltip({ active, payload }: { active?: boolean; payload?: any[] }) {
   if (!active || !payload?.length) return null;
   const p = payload[0].payload as { date: Date; count: number };
   return (
-    <div className="rounded-md border border-border bg-popover px-3 py-1.5 text-sm text-popover-foreground shadow-md">
+    <div className="rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md">
       <span className="font-semibold">{fmtDay(p.date)}</span>
       <span className="text-foreground/70"> · {p.count} {p.count === 1 ? "nueva" : "nuevas"}</span>
     </div>
   );
 }
 
-function NewOppsLine({ daily }: { daily: DailyPoint[] | null }) {
-  const data = useMemo(
-    () => (daily || []).map((p) => ({ ...p, label: fmtDay(p.date) })),
-    [daily]
-  );
-  const n = data.length;
-  const xTicks = n > 0 ? [data[0].label, data[Math.floor(n / 2)].label, data[n - 1].label] : [];
-  const axisTick = { fill: "var(--muted-foreground)", fontSize: 11 };
-
+function Sparkline({ daily }: { daily: DailyPoint[] | null }) {
   return (
-    <div className="flex flex-col gap-1.5 flex-1 min-h-[110px]">
-      <h3 className={sectionTitle}>Nuevas por día · últimos 30 días</h3>
-      <div className="flex-1 min-h-0 text-[#0091ad] dark:text-[#00a4c2]">
-        <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={data} margin={{ top: 8, right: 22, left: 0, bottom: 0 }}>
-            <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--border)" />
-            <XAxis
-              dataKey="label"
-              ticks={xTicks}
-              interval={0}
-              tick={axisTick}
-              tickLine={false}
-              axisLine={{ stroke: "var(--border)" }}
-              tickMargin={6}
-            />
-            <YAxis
-              allowDecimals={false}
-              tickCount={3}
-              width={28}
-              tick={axisTick}
-              tickLine={false}
-              axisLine={false}
-            />
-            <Tooltip
-              content={<ChartTooltip />}
-              cursor={{ stroke: "var(--muted-foreground)", strokeWidth: 1, strokeDasharray: "4 4" }}
-            />
+    <div className="h-12 min-w-0 text-[#0091ad] dark:text-[#00a4c2]" title="Nuevas por día, últimos 30 días">
+      {daily && (
+        <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+          <AreaChart data={daily} margin={{ top: 4, right: 2, left: 2, bottom: 0 }}>
+            <Tooltip content={<ChartTooltip />} cursor={{ stroke: "var(--muted-foreground)", strokeWidth: 1, strokeDasharray: "3 3" }} />
             <Area
               type="monotone"
               dataKey="count"
               stroke="currentColor"
-              strokeWidth={2}
+              strokeWidth={1.5}
               fill="currentColor"
               fillOpacity={0.1}
               dot={false}
-              activeDot={{ r: 4, fill: "currentColor", stroke: "var(--card)", strokeWidth: 2 }}
+              activeDot={{ r: 3, fill: "currentColor", stroke: "var(--card)", strokeWidth: 1.5 }}
               isAnimationActive={false}
             />
           </AreaChart>
         </ResponsiveContainer>
-      </div>
+      )}
     </div>
   );
 }
 
-// ---------- CABECERA COMÚN DE TARJETA ----------
-function ModuleHeader({ mod, action }: { mod: OppModule; action?: React.ReactNode }) {
+function ModuleIcon({ mod }: { mod: OppModule }) {
   const Icon = mod.icon;
-  const isActive = mod.status === "active";
-  return (
-    <div className="flex items-start justify-between gap-4 shrink-0">
-      <div className="flex items-start gap-4 min-w-0">
-        {mod.image ? (
-          <Image
-            src={mod.image}
-            alt={mod.title}
-            width={56}
-            height={56}
-            className="w-11 h-11 [@media(min-height:1000px)]:w-14 [@media(min-height:1000px)]:h-14 object-contain shrink-0"
-          />
-        ) : (
-          <span className={`inline-flex items-center justify-center w-10 h-10 [@media(min-height:1000px)]:w-12 [@media(min-height:1000px)]:h-12 rounded-lg border border-border bg-muted/40 shrink-0 ${mod.accent}`}>
-            <Icon className="w-5 h-5" />
-          </span>
-        )}
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h2 className={`text-xl [@media(min-height:1000px)]:text-2xl font-semibold text-foreground`}>{mod.title}</h2>
-            {isActive ? (
-              <Tag tone="green" icon={CircleDot} label="Activo" />
-            ) : (
-              <Tag tone="neutral" icon={Hourglass} label="Próximamente" />
-            )}
-          </div>
-          <p className={`text-sm [@media(min-height:1000px)]:text-base text-foreground/70 line-clamp-2`}>{mod.description}</p>
-        </div>
-      </div>
-      {action}
-    </div>
+  return mod.image ? (
+    <Image src={mod.image} alt="" width={32} height={32} className="w-8 h-8 object-contain shrink-0" />
+  ) : (
+    <span className={`inline-flex items-center justify-center w-8 h-8 rounded-md border border-border bg-muted/40 shrink-0 ${mod.accent}`}>
+      <Icon className="w-4 h-4" />
+    </span>
   );
 }
 
-const cardFrame = `flex flex-col gap-3 p-4 [@media(min-height:1000px)]:gap-6 [@media(min-height:1000px)]:p-6 rounded-xl border border-border/60 bg-card shadow-sm min-w-0`;
+const cardFrame = "flex flex-col gap-2.5 p-4 rounded-xl border border-border/60 bg-card shadow-sm min-w-0";
 
-// ---------- MÓDULO ACTIVO (Assessment, Sesiones…) ----------
+// ---------- MÓDULO ACTIVO: cabecera con el total, cifras por pestaña y nuevas ----------
 function ActiveCard({ mod, config, stats }: { mod: OppModule; config: ModuleConfig; stats: ModuleStats | null }) {
+  // La pestaña "Todas" es el total: solo se enseñan las demás
+  const tabs = config.tabs.filter((t) => t.key !== "all");
   return (
-    <section className={cardFrame}>
-      <ModuleHeader
-        mod={mod}
-        action={
-          <Link
-            href={mod.href}
-            className="inline-flex items-center gap-2 h-10 px-4 rounded-md border border-border bg-muted/40 text-sm font-semibold text-foreground hover:border-[#00a4c2]/70 hover:text-[#00a4c2] transition-colors shrink-0"
-          >
-            Abrir módulo
-            <ArrowRight className="h-4 w-4" />
-          </Link>
-        }
-      />
-
-      <div className={`flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-4 [@media(min-height:1000px)]:gap-6`}>
-        <StatusList stats={stats} config={config} />
-
-        <div className="flex flex-col gap-3 min-w-0 min-h-0">
-          <div className="flex flex-col gap-2 shrink-0">
-            <h3 className={sectionTitle}>Nuevas oportunidades</h3>
-            <div className="grid grid-cols-3 gap-2">
-              {PERIOD_STATS.map((d) => (
-                <PeriodTile key={d.key} def={d} value={stats ? stats[d.key] : null} />
-              ))}
-            </div>
-          </div>
-          <NewOppsLine daily={stats ? stats.daily : null} />
-        </div>
+    <Link
+      href={mod.href}
+      title={mod.description}
+      className={`${cardFrame} group hover:border-[#00a4c2]/60 transition-colors`}
+    >
+      <div className="flex items-center gap-3 min-w-0">
+        <ModuleIcon mod={mod} />
+        <h2 className="flex-1 min-w-0 text-lg font-semibold text-foreground truncate">{mod.title}</h2>
+        <span className="text-2xl font-bold tabular-nums text-foreground">{stats ? stats.total : "—"}</span>
+        <ArrowRight className="h-4 w-4 text-foreground/40 group-hover:text-[#00a4c2] transition-colors shrink-0" />
       </div>
-    </section>
-  );
-}
 
-// ---------- MÓDULOS PRÓXIMOS: solo cabecera ----------
-function SoonCard({ mod }: { mod: OppModule }) {
-  return (
-    <Link href={mod.href} className={`${cardFrame} group hover:border-[#00a4c2]/60 transition-colors`}>
-      <ModuleHeader mod={mod} />
+      {tabs.length > 1 || config.showConverted ? (
+        <ul className="flex flex-wrap gap-1.5">
+          {tabs.length > 1 &&
+            tabs.map((t) => {
+              const Icon = t.icon;
+              return (
+                <li
+                  key={t.key}
+                  title={t.hint}
+                  className="inline-flex items-center gap-1.5 h-7 px-2 rounded-md border border-border bg-muted/30 text-xs text-foreground/75"
+                >
+                  <Icon className="h-3.5 w-3.5 text-foreground/50" />
+                  {t.label}
+                  <span className="font-bold tabular-nums text-foreground">{stats ? stats.counts[t.key] ?? 0 : "—"}</span>
+                </li>
+              );
+            })}
+          {config.showConverted && (
+            <li
+              title="El centro compró un plan con tests después de la oportunidad"
+              className="inline-flex items-center gap-1.5 h-7 px-2 rounded-md border border-border bg-muted/30 text-xs text-foreground/75"
+            >
+              Convertidas
+              <span className="font-bold tabular-nums text-foreground">{stats ? stats.converted : "—"}</span>
+            </li>
+          )}
+        </ul>
+      ) : (
+        <p className="text-xs text-foreground/60 line-clamp-1">{mod.description}</p>
+      )}
+
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-end gap-3">
+        <div className="flex flex-col text-xs text-foreground/60 leading-tight">
+          <span title="Creadas en los últimos 7 días">
+            <b className="text-sm tabular-nums text-foreground">{stats ? stats.new7d : "—"}</b> en 7 días
+          </span>
+          <span title="Creadas en los últimos 30 días">
+            <b className="text-sm tabular-nums text-foreground">{stats ? stats.new30d : "—"}</b> en 30 días
+          </span>
+        </div>
+        <Sparkline daily={stats ? stats.daily : null} />
+      </div>
     </Link>
   );
 }
 
-// ---------- ESTADÍSTICAS DE UN MÓDULO (GET /api/opportunities?product=…) ----------
-async function fetchModuleStats(config: ModuleConfig): Promise<ModuleStats> {
-  const res = await fetch(`${SERVER_URL}/api/opportunities?product=${encodeURIComponent(config.product)}`, {
-    headers: { "ngrok-skip-browser-warning": "true" },
-  });
-  if (!res.ok) throw new Error(`Error ${res.status}: ${res.statusText}`);
-  const data: any[] = await res.json();
+// ---------- MÓDULOS PRÓXIMOS: una línea ----------
+function SoonCard({ mod }: { mod: OppModule }) {
+  return (
+    <div
+      title={mod.description}
+      className="flex items-center gap-3 px-4 h-14 rounded-xl border border-dashed border-border/70 bg-card/60 opacity-70 min-w-0"
+    >
+      <ModuleIcon mod={mod} />
+      <h2 className="text-base font-semibold text-foreground truncate">{mod.title}</h2>
+      <span className="flex-1 min-w-0 truncate text-xs text-foreground/60">{mod.description}</span>
+      <span className="inline-flex items-center gap-1 text-xs text-foreground/60 shrink-0">
+        <Hourglass className="h-3.5 w-3.5" />
+        Próximamente
+      </span>
+    </div>
+  );
+}
+
+// ---------- ESTADÍSTICAS DE UN MÓDULO (con todas las oportunidades ya pedidas) ----------
+const createdWithin = (o: any, days: number, now: number) =>
+  !!o.created_at && now - new Date(o.created_at).getTime() <= days * DAY_MS;
+
+function moduleStats(config: ModuleConfig, all: any[]): ModuleStats {
+  const products = config.products ?? [config.product];
+  const own = all.filter((o) => products.includes(o.product));
+  // Solo las del módulo: un módulo por acción enseña algunos casos de sus productos (las de sus pestañas)
+  const data = own.filter((o) => config.tabs.some((t) => t.filter(o)));
   const now = Date.now();
-  const createdWithin = (o: any, days: number) =>
-    !!o.created_at && now - new Date(o.created_at).getTime() <= days * DAY_MS;
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const daily: DailyPoint[] = Array.from({ length: 30 }, (_, i) => ({
@@ -286,40 +199,157 @@ async function fetchModuleStats(config: ModuleConfig): Promise<ModuleStats> {
     daily,
     total: data.length,
     counts: Object.fromEntries(config.tabs.map((t) => [t.key, data.filter(t.filter).length])),
-    converted: data.filter((o) => o.status === "converted").length,
-    new7d: data.filter((o) => createdWithin(o, 7)).length,
-    new30d: data.filter((o) => createdWithin(o, 30)).length,
-    new60d: data.filter((o) => createdWithin(o, 60)).length,
+    converted: own.filter((o) => o.status === "converted").length,
+    new7d: data.filter((o) => createdWithin(o, 7, now)).length,
+    new30d: data.filter((o) => createdWithin(o, 30, now)).length,
   };
 }
 
+// ---------- ESTADO GENERAL: pocas cifras de todo el módulo de oportunidades ----------
+interface Overview {
+  pending: number;
+  new7d: number;
+  withOffer: number;
+  assigned: number;
+  reviewed: number;
+  converted: number;
+}
+
+function overviewOf(all: any[]): Overview {
+  const now = Date.now();
+  const pending = all.filter((o) => o.status === "pending" && !o.upsell_object);
+  return {
+    pending: pending.length,
+    new7d: all.filter((o) => o.status !== "converted" && createdWithin(o, 7, now)).length,
+    withOffer: pending.filter((o) => planOf(parseTrigger(o.trigger_details))?.offer).length,
+    assigned: all.filter((o) => !!o.upsell_object).length,
+    reviewed: all.filter((o) => o.status === "completed" && !o.upsell_object).length,
+    converted: all.filter((o) => o.status === "converted").length,
+  };
+}
+
+const OVERVIEW: { key: keyof Overview; label: string; icon: LucideIcon; title: string }[] = [
+  { key: "pending", label: "Pendientes", icon: Layers, title: "Oportunidades abiertas, sin revisar ni asignar, de todos los módulos" },
+  { key: "new7d", label: "Nuevas en 7 días", icon: Sparkles, title: "Detectadas en los últimos 7 días" },
+  { key: "withOffer", label: "Con plan a ofrecer", icon: ArrowUpCircle, title: "Pendientes con un plan claro que ofrecer (según su plan, su equipo y su uso)" },
+  { key: "assigned", label: "Asignadas", icon: UserCheck, title: "Asignadas a un comercial" },
+  { key: "reviewed", label: "Revisadas", icon: CheckCircle2, title: "Revisadas en el tablero sin asignar" },
+  { key: "converted", label: "Convertidas", icon: Trophy, title: "Centros que compraron un plan con tests después de la oportunidad (Assessment)" },
+];
+
+function OverviewStrip({ data }: { data: Overview | null }) {
+  return (
+    <section aria-label="Estado general" className="grid grid-cols-3 lg:grid-cols-6 rounded-xl border border-border/60 bg-card shadow-sm divide-x divide-border/60 overflow-hidden">
+      {OVERVIEW.map((d) => {
+        const Icon = d.icon;
+        return (
+          <div key={d.key} title={d.title} className="flex flex-col gap-1 px-4 py-3 min-w-0">
+            <span className="flex items-center gap-1.5 text-xs font-medium text-foreground/60 truncate">
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              {d.label}
+            </span>
+            <span className="text-2xl font-bold tabular-nums text-foreground leading-none">{data ? data[d.key] : "—"}</span>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+// ---------- MÓDULO SECUNDARIO (Revisar): una línea con su total y sus pestañas ----------
+function SecondaryCard({ mod, config, stats }: { mod: OppModule; config: ModuleConfig; stats: ModuleStats | null }) {
+  const tabs = config.tabs.filter((t) => t.key !== "all");
+  return (
+    <Link
+      href={mod.href}
+      title={mod.description}
+      className="group flex items-center gap-3 px-4 h-14 rounded-xl border border-border/60 bg-card shadow-sm hover:border-[#00a4c2]/60 transition-colors min-w-0"
+    >
+      <ModuleIcon mod={mod} />
+      <h2 className="text-base font-semibold text-foreground truncate">{mod.title}</h2>
+      <span className="text-lg font-bold tabular-nums text-foreground">{stats ? stats.total : "—"}</span>
+      <span className="flex-1 min-w-0 truncate text-xs text-foreground/60">
+        {tabs.map((t) => `${t.label} ${stats ? stats.counts[t.key] ?? 0 : "—"}`).join(" · ")}
+      </span>
+      <ArrowRight className="h-4 w-4 text-foreground/40 group-hover:text-[#00a4c2] transition-colors shrink-0" />
+    </Link>
+  );
+}
+
 // ---------- COMPONENTE PRINCIPAL ----------
+// Los 4 módulos principales; el resto (Revisar, próximos) va en la fila pequeña
+const MAIN_MODULES = ["upsell", "high_use", "retention", "adoption"];
+
 export function OppHome() {
-  const [stats, setStats] = useState<Record<string, ModuleStats>>({});
+  const [all, setAll] = useState<any[] | null>(null);
 
   useEffect(() => {
-    for (const [key, config] of Object.entries(MODULE_CONFIGS)) {
-      if (!config) continue;
-      fetchModuleStats(config)
-        .then((st) => setStats((prev) => ({ ...prev, [key]: st })))
-        .catch((error) => console.error(`Error fetching ${key} stats:`, error));
-    }
+    const products = [...new Set(Object.values(MODULE_CONFIGS).flatMap((c) => (c ? c.products ?? [c.product] : [])))];
+    fetch(`${SERVER_URL}/api/opportunities?product=${encodeURIComponent(products.join(","))}`, {
+      headers: { "ngrok-skip-browser-warning": "true" },
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(`Error ${res.status}: ${res.statusText}`);
+        return res.json();
+      })
+      .then(setAll)
+      .catch((error) => console.error("Error fetching opportunities:", error));
   }, []);
+
+  const stats = useMemo(() => {
+    if (!all) return {} as Record<string, ModuleStats>;
+    return Object.fromEntries(
+      Object.entries(MODULE_CONFIGS).flatMap(([key, config]) => (config ? [[key, moduleStats(config, all)]] : []))
+    ) as Record<string, ModuleStats>;
+  }, [all]);
+  const overview = useMemo(() => (all ? overviewOf(all) : null), [all]);
+
+  const main = OPP_MODULES.filter((m) => MAIN_MODULES.includes(m.key));
+  const secondary = OPP_MODULES.filter((m) => !MAIN_MODULES.includes(m.key) && m.key !== "managed");
+  const managed = OPP_MODULES.find((m) => m.key === "managed");
+  const managedTotal = all ? all.filter(isManaged).length : undefined;
 
   return (
     <div className="flex flex-col min-h-screen bg-background text-foreground">
-      <OppHeader title="Oportunidades de Upsell" />
+      <OppHeader
+        title="Oportunidades de Upsell"
+        right={
+          managed && (
+            <Link
+              href={managed.href}
+              title={managed.description}
+              className="inline-flex items-center gap-2 h-10 px-3.5 rounded-md border border-border bg-muted/40 text-sm font-semibold text-foreground hover:border-[#00a4c2]/70 hover:text-[#00a4c2] transition-colors"
+            >
+              <Inbox className="h-4 w-4" />
+              {managed.title}
+              <span className="tabular-nums">{managedTotal ?? "—"}</span>
+            </Link>
+          )
+        }
+      />
 
-      {/* ================= CONTENIDO: 2x2, todas las tarjetas iguales ================= */}
-      <main className="lg:min-h-[calc(100vh-5rem)] max-w-[1900px] mx-auto w-full px-4 md:px-6 py-4 grid grid-cols-1 lg:grid-cols-2 lg:grid-rows-[1fr_1fr] gap-4">
-        {OPP_MODULES.map((mod) => {
-          const config = MODULE_CONFIGS[mod.key];
-          return mod.status === "active" && config ? (
-            <ActiveCard key={mod.key} mod={mod} config={config} stats={stats[mod.key] ?? null} />
-          ) : (
-            <SoonCard key={mod.key} mod={mod} />
-          );
-        })}
+      <main className="max-w-[1900px] mx-auto w-full px-4 md:px-6 py-4 flex flex-col gap-3">
+        <OverviewStrip data={overview} />
+
+        {/* Módulos principales */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+          {main.map((mod) => {
+            const config = MODULE_CONFIGS[mod.key];
+            return config ? <ActiveCard key={mod.key} mod={mod} config={config} stats={stats[mod.key] ?? null} /> : null;
+          })}
+        </div>
+
+        {/* Secundarios: Revisar y los que están por llegar */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {secondary.map((mod) => {
+            const config = MODULE_CONFIGS[mod.key];
+            return mod.status === "active" && config ? (
+              <SecondaryCard key={mod.key} mod={mod} config={config} stats={stats[mod.key] ?? null} />
+            ) : (
+              <SoonCard key={mod.key} mod={mod} />
+            );
+          })}
+        </div>
       </main>
     </div>
   );

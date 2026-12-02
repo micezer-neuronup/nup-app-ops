@@ -1,5 +1,6 @@
-import { ModulePlaceholder } from "@/components/opp-dashboard/ModulePlaceholder";
+import { redirect } from "next/navigation";
 
+// El módulo Actividad se quitó de la home (02/12/2026): la ruta lleva a la home de oportunidades.
 export default function OppActivityPage() {
-  return <ModulePlaceholder moduleKey="activity" />;
+  redirect("/opp-dashboard");
 }

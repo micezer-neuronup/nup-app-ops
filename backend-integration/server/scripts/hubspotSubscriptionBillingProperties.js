@@ -21,9 +21,9 @@ const options = (pairs) => pairs.map(([value, label], i) => ({ value, label, dis
 
 // The properties the sync sends (name = HubSpot internal name)
 const PROPERTIES = [
-  { name: 'pending_payment', label: 'Pago pendiente', type: 'bool', fieldType: 'booleancheckbox',
-    description: 'El centro tiene facturas enviadas, vencidas o pagadas en parte (Zoho)',
-    options: options([['true', 'Sí'], ['false', 'No']]) },
+  // Already existed in prod as a text property (17/11/2026): kept as text, the sync sends 'true' / 'false'
+  { name: 'pending_payment', label: 'Pago pendiente', type: 'string', fieldType: 'text',
+    description: 'El centro tiene facturas enviadas, vencidas o pagadas en parte (Zoho): true / false' },
   { name: 'last_invoice_date', label: 'Fecha última factura', type: 'date', fieldType: 'date',
     description: 'Fecha de la última factura válida del centro (Zoho; sin anuladas ni abonadas)' },
   { name: 'last_invoice_amount_eur', label: 'Importe última factura (EUR sin IVA)', type: 'number', fieldType: 'number',

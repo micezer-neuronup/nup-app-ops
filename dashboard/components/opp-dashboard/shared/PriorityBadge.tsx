@@ -1,4 +1,4 @@
-import { ChevronsUp, ChevronUp, AlertTriangle, ShieldQuestion, ShieldOff, CalendarX2, FlaskConical, type LucideIcon } from "lucide-react";
+import { ChevronsUp, ChevronUp, AlertTriangle, ShieldQuestion, ShieldOff, CalendarX2, FlaskConical, PackageX, type LucideIcon } from "lucide-react";
 import { Tag } from "./Tag";
 import type { Opportunity } from "./types";
 
@@ -8,7 +8,8 @@ export type CheckReason =
   | "cancelled_with_access"
   | "access_unverified"
   | "test_all_unverified"
-  | "had_test_all_before";
+  | "had_test_all_before"
+  | "plan_mismatch";
 
 // blocking: hay que comprobarlo antes de vender (va a Revisar). Si no, es solo contexto (se queda en Pendientes con su icono).
 export const REASON_META: Record<
@@ -49,6 +50,13 @@ export const REASON_META: Record<
     icon: AlertTriangle,
     className: "text-orange-500",
     blocking: false,
+  },
+  plan_mismatch: {
+    label: "Features sin cuadrar",
+    description: "Las features de su suscripción no coinciden con los productos que ha comprado: revisar su plan antes de ofrecer.",
+    icon: PackageX,
+    className: "text-orange-500",
+    blocking: true,
   },
 };
 

@@ -7,10 +7,12 @@ import {
 import { PriorityBadge, checkReasons, REASON_META } from "./PriorityBadge";
 import { HubSpotIcon } from "./HubSpotIcon";
 import { Tag } from "./Tag";
-import type { Opportunity } from "./types";
-import type { ModuleMetric } from "./moduleConfig";
+import { planOf, planLine } from "./PlanInfo";
+import { parseTrigger, type Opportunity } from "./types";
+import type { ListColumn, ModuleMetric } from "./moduleConfig";
 
-export type SortKey = "score" | "tests" | "trend" | "created";
+// score, tests, trend, created (columnas comunes) o la clave de una columna propia del módulo (ListColumn.key)
+export type SortKey = string;
 export type SortDir = "desc" | "asc";
 
 // Días en los que una oportunidad se marca como "Nueva"
@@ -109,6 +111,10 @@ function ActionButton({
 // Plantilla de columnas compartida por la cabecera y las filas (md+)
 const COLS =
   "md:grid md:grid-cols-[40px_minmax(0,2.4fr)_120px_minmax(150px,1fr)_130px_96px_110px_96px_124px] md:items-center";
+// Con columnas propias del módulo la plantilla va en la variable --opp-cols (la clase tiene que ser literal para Tailwind)
+const CUSTOM_COLS = "md:grid md:grid-cols-[var(--opp-cols)] md:items-center";
+const customTemplate = (columns: ListColumn[]) =>
+  ({ "--opp-cols": `40px minmax(0,2.4fr) 120px minmax(130px,0.8fr) ${columns.map((c) => c.width).join(" ")} 124px` }) as React.CSSProperties;
 
 function SortHeader({
   label, k, sort, onSort,
@@ -135,6 +141,8 @@ function SortHeader({
 interface Props {
   // Métrica del módulo: cabecera de la columna y claves de la tendencia
   metric: ModuleMetric;
+  // Columnas propias del módulo (Retención): sustituyen a Score / métrica / Tendencia / Detectada
+  columns?: ListColumn[];
   opportunities: Opportunity[];
   emptyText: string;
   sort: { key: SortKey; dir: SortDir };
@@ -148,22 +156,41 @@ interface Props {
 }
 
 export function OpportunityList({
-  metric, opportunities, emptyText, sort, onSort, onOpen, onCopy, copiedField, onReview, onUndo, onAssign,
+  metric, columns, opportunities, emptyText, sort, onSort, onOpen, onCopy, copiedField, onReview, onUndo, onAssign,
 }: Props) {
+  const cols = columns ? CUSTOM_COLS : COLS;
+  const colsStyle = columns ? customTemplate(columns) : undefined;
   return (
     <div className="flex-1 min-h-0 flex flex-col rounded-xl border border-border/60 bg-card overflow-hidden">
       {/* Cabecera de columnas (fija al hacer scroll) */}
       <div
-        className={`hidden ${COLS} gap-4 px-4 h-11 border-b border-border/60 bg-muted/30 text-xs font-semibold text-foreground/55 shrink-0`}
+        className={`hidden ${cols} gap-4 px-4 h-11 border-b border-border/60 bg-muted/30 text-xs font-semibold text-foreground/55 shrink-0`}
+        style={colsStyle}
       >
         <span className="uppercase tracking-wider">#</span>
         <span className="uppercase tracking-wider">Centro</span>
         <span className="uppercase tracking-wider">nup_id</span>
         <span className="uppercase tracking-wider">Prioridad</span>
-        <SortHeader label="Score" k="score" sort={sort} onSort={onSort} />
-        <SortHeader label={metric.column} k="tests" sort={sort} onSort={onSort} />
-        <SortHeader label="Tendencia" k="trend" sort={sort} onSort={onSort} />
-        <SortHeader label="Detectada" k="created" sort={sort} onSort={onSort} />
+        {columns ? (
+          columns.map((c) =>
+            c.sortValue ? (
+              <span key={c.key} title={c.title}>
+                <SortHeader label={c.label} k={c.key} sort={sort} onSort={onSort} />
+              </span>
+            ) : (
+              <span key={c.key} className="uppercase tracking-wider" title={c.title}>
+                {c.label}
+              </span>
+            )
+          )
+        ) : (
+          <>
+            <SortHeader label="Score" k="score" sort={sort} onSort={onSort} />
+            <SortHeader label={metric.column} k="tests" sort={sort} onSort={onSort} />
+            <SortHeader label="Tendencia" k="trend" sort={sort} onSort={onSort} />
+            <SortHeader label="Detectada" k="created" sort={sort} onSort={onSort} />
+          </>
+        )}
         <span className="uppercase tracking-wider text-right">Acciones</span>
       </div>
 
@@ -177,11 +204,17 @@ export function OpportunityList({
               const score = opp.score || 0;
               const recent = isRecent(opp);
               const completed = opp.status === "completed";
+              const plan = planLine(planOf(parseTrigger(opp.trigger_details)));
+              const assigned = opp.upsell_object
+                ? `Asignada · ${opp.upsell_object}${opp.upsell_owner_name ? ` · ${opp.upsell_owner_name}` : ""}`
+                : null;
+              const subline = [assigned, plan].filter(Boolean).join(" · ");
               return (
                 <li
                   key={opp.id}
                   onClick={() => onOpen(opp)}
-                  className={`${COLS} gap-4 px-4 py-2.5 md:py-0 md:h-[52px] cursor-pointer hover:bg-muted/40 transition-colors flex flex-wrap items-center gap-y-2`}
+                  className={`${cols} gap-4 px-4 py-2.5 md:py-0 md:h-[52px] cursor-pointer hover:bg-muted/40 transition-colors flex flex-wrap items-center gap-y-2`}
+                  style={colsStyle}
                 >
                   {/* # */}
                   <span className="hidden md:block text-sm tabular-nums text-foreground/45">{i + 1}</span>
@@ -202,10 +235,10 @@ export function OpportunityList({
                           </span>
                         )}
                       </div>
-                      {opp.upsell_object && (
-                        <p className="text-xs text-foreground/55 truncate">
-                          Asignada · {opp.upsell_object}
-                          {opp.upsell_owner_name ? ` · ${opp.upsell_owner_name}` : ""}
+                      {/* Asignación y plan del centro (+ oferta), en una sola línea */}
+                      {subline && (
+                        <p className="text-xs text-foreground/55 truncate" title={subline}>
+                          {subline}
                         </p>
                       )}
                     </div>
@@ -252,6 +285,15 @@ export function OpportunityList({
                     })}
                   </div>
 
+                  {/* Columnas propias del módulo, o las comunes: score, métrica, tendencia y detectada */}
+                  {columns ? (
+                    columns.map((c) => (
+                      <div key={c.key} className="min-w-0 text-sm text-foreground">
+                        {c.render(opp, parseTrigger(opp.trigger_details))}
+                      </div>
+                    ))
+                  ) : (
+                  <>
                   {/* Score */}
                   <div className="hidden md:flex items-center gap-2.5">
                     <span className="w-8 text-base font-bold tabular-nums text-foreground">{score}</span>
@@ -266,7 +308,7 @@ export function OpportunityList({
                   {/* Métrica del módulo en 60 días (tests, sesiones…) */}
                   <span className="text-base tabular-nums text-foreground">
                     {opp.total_tests_60d}
-                    <span className="md:hidden text-sm text-foreground/55"> tests</span>
+                    <span className="md:hidden text-sm text-foreground/55"> {metric.many}</span>
                   </span>
 
                   {/* Tendencia */}
@@ -278,6 +320,8 @@ export function OpportunityList({
                   <span className="text-sm tabular-nums text-foreground/70">
                     {opp.created_at ? fmtDate(opp.created_at) : "—"}
                   </span>
+                  </>
+                  )}
 
                   {/* Acciones (no abren el modal) */}
                   <div className="flex items-center gap-1.5 md:justify-end">

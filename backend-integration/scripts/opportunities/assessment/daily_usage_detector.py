@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from shared.ops_filter import load_center_access, centers_with_feature_now
 from shared.scoring import fetch_usage
-from assessment.pool import build_scored_pool
+from assessment.pool import build_scored_pool, ASSESSMENT_FEATURES
 
 # ────── Env configuration ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 # ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -53,6 +53,7 @@ def get_db_connection():
 
 # ────── Daily detection ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 # ── We call the function load_center_access and get the centers with test_all now (centers_with_feature_now).
+# ── test_basic (Basic plans) counts as having Assessment too (ASSESSMENT_FEATURES): buying any plan with tests converts.
 # ── If the Ops API fails it raises and the job stops (we never continue without knowing who has test_all).
 # ── We obtain all pending and completed Assessment opportunities (not converted nor expired) and store them in active_opportunities.
 # ── Only product 'assessments': the other modules (sessions…) have their own jobs and never convert by test_all.
@@ -80,7 +81,7 @@ def run_daily_detection():
     cursor = conn.cursor()
 
     try:
-        access = load_center_access(cursor, feature='test_all')
+        access = load_center_access(cursor, feature=ASSESSMENT_FEATURES)
         active_test_all = centers_with_feature_now(access)
 
         cursor.execute("""
@@ -106,7 +107,7 @@ def run_daily_detection():
                     WHERE id = %s AND status IN ('pending', 'completed')
                 """, (opp_id,))
                 if cursor.rowcount > 0:
-                    log(f"Centro {center_id} ahora tiene test_all activo → oportunidad {opp_id} marcada como 'converted'.")
+                    log(f"Centro {center_id} ahora tiene Assessment activo → oportunidad {opp_id} marcada como 'converted'.")
                 continue
             to_track.append((opp_id, str(center_id), created_date, 'expansion' if kind == 'expansion' else 'assessment'))
 

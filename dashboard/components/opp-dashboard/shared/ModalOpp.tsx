@@ -24,8 +24,9 @@ import { HubSpotIcon } from "./HubSpotIcon";
 import { PriorityBadge, getTrack, checkReasons, REASON_META } from "./PriorityBadge";
 import { Tag } from "./Tag";
 import { UsageChart } from "./UsageChart";
+import { PlanBlock, planOf, PLAN_KEYS } from "./PlanInfo";
 import { trendOf, TrendCell } from "./OpportunityList";
-import type { Opportunity } from "./types";
+import { parseTrigger, type Opportunity } from "./types";
 import type { ModuleConfig } from "./moduleConfig";
 
 // ---------- HELPERS ----------
@@ -33,18 +34,6 @@ const formatDateShort = (dateStr?: string | null) => {
   if (!dateStr) return "-";
   const d = new Date(dateStr);
   return d.toLocaleDateString("es", { day: "numeric", month: "short", year: "numeric" });
-};
-
-const parseTrigger = (trigger: any): Record<string, any> | null => {
-  if (!trigger) return null;
-  if (typeof trigger === "string") {
-    try {
-      return JSON.parse(trigger);
-    } catch {
-      return null;
-    }
-  }
-  return trigger;
 };
 
 const num = (v: any): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -71,6 +60,7 @@ const THRESHOLD_LABELS: Record<string, { label: string; format?: (v: any) => str
   min_tests: { label: "Mínimo de tests" },
   min_sessions: { label: "Mínimo de sesiones finalizadas" },
   trend_days: { label: "Periodo de la tendencia", format: (v) => `${v} días` },
+  high_use_min_completion: { label: "Uso alto: finalización mínima", format: (v) => `${Math.round(v * 100)}%` },
   top_percentile: {
     label: "Uso alto desde el percentil",
     format: (v) => (typeof v === "number" && v <= 1 ? `${Math.round(v * 100)}` : `${v}`),
@@ -86,10 +76,23 @@ const THRESHOLD_LABELS: Record<string, { label: string; format?: (v: any) => str
     format: (v) => (typeof v === "number" && v <= 1 ? `${Math.round(v * 100)}` : `${v}`),
   },
   cooldown_days: { label: "Enfriamiento tras revisar", format: (v) => `${v} días` },
+  // Retención (retention/pool.py)
+  renewal_ahead_days: { label: "Renovación: días por delante", format: (v) => `${v} días` },
+  renewal_overdue_days: { label: "Renovación: vencida hasta", format: (v) => `${v} días` },
+  renewal_urgent_days: { label: "Prioridad alta si renueva en", format: (v) => `${v} días o menos` },
+  weak_no_login_days: { label: "Uso débil: sin conectarse", format: (v) => `${v} días` },
+  weak_drop: { label: "Uso débil: días con conexión hasta", format: (v) => `${Math.round(v * 100)}% del mes anterior` },
+  medium_min_employees: { label: "Riesgo medio con equipo desde", format: (v) => `${v} profesionales` },
+  adoption_min_days: { label: "Adopción: mínimo de días con conexión" },
+  adoption_min_activities: { label: "Adopción: mínimo de actividades" },
+  adoption_max_sessions: { label: "Adopción: máximo de sesiones iniciadas" },
+  model_version: { label: "Modelo de riesgo" },
+  expected_loss: { label: "Pérdida esperada", format: (v) => `${Math.round(v)} €` },
 };
 
 // Claves ya mostradas en el bloque principal (no se repiten en Detalles técnicos)
 const SHOWN_KEYS = new Set([
+  ...PLAN_KEYS,
   "priority",
   "track_reason",
   "total_tests",
@@ -314,16 +317,20 @@ export function ModalOpp({
     opp.active_days_60d > 0 ? (opp.total_tests_60d / opp.active_days_60d).toFixed(1) : "0.0";
   const recent = num(td?.[`${metric.prefix}_recent`]);
   const previous = num(td?.[`${metric.prefix}_previous`]);
-  const sessionDetail = SESSION_DETAIL.filter((d) => num(td?.[d.key]) !== null);
+  // Cifras sueltas: las del módulo (config.detail) o el detalle de sesiones, solo las que vienen en trigger_details
+  const sessionDetail = (config.detail ?? SESSION_DETAIL).filter((d) => td?.[d.key] !== null && td?.[d.key] !== undefined);
+  const customKpis = config.kpis?.(td, opp);
+  const shownKeys = new Set([...SHOWN_KEYS, ...(config.detail ?? []).map((d) => d.key), ...(config.shownKeys ?? [])]);
   const kindTag = opp.opportunity_kind ? config.kindTags?.[opp.opportunity_kind] : undefined;
+  const plan = planOf(td);
 
-  const parts = SCORE_PARTS.map((p) => ({ ...p, hint: config.scoreHints[p.hint], value: num(td?.[p.key]) }));
+  const parts = SCORE_PARTS.map((p) => ({ ...p, hint: config.scoreHints?.[p.hint] ?? "", value: num(td?.[p.key]) }));
   const hasParts = parts.every((p) => p.value !== null);
 
   // Umbrales conocidos + cualquier clave desconocida, para no perder nada
   const technical = td
     ? Object.entries(td)
-        .filter(([key]) => !SHOWN_KEYS.has(key))
+        .filter(([key]) => !shownKeys.has(key))
         .map(([key, value]) => {
           const meta = THRESHOLD_LABELS[key];
           return { key, label: meta?.label || key, value: meta?.format ? meta.format(value) : String(value) };
@@ -415,6 +422,10 @@ export function ModalOpp({
                 {trackReason && <p className="text-base font-medium text-foreground mb-3">{trackReason}</p>}
 
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                  {customKpis ? (
+                    customKpis.map((k) => <Kpi key={k.label} label={k.label} value={k.value} sub={k.sub} title={k.title} />)
+                  ) : (
+                  <>
                   <Kpi
                     label="Score"
                     value={opp.score ?? 0}
@@ -443,9 +454,11 @@ export function ModalOpp({
                     sub={recent !== null && previous !== null ? `${recent} vs ${previous} ${metric.many}` : undefined}
                     title={`${metric.many[0].toUpperCase() + metric.many.slice(1)} de los últimos 30 días frente a los 30 anteriores`}
                   />
+                  </>
+                  )}
                 </div>
 
-                {/* Detalle de sesiones: cada cifra por separado (solo en el módulo Sesiones) */}
+                {/* Detalle: cada cifra por separado (detalle de sesiones, o el del módulo: config.detail) */}
                 {sessionDetail.length > 0 && (
                   <dl className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
                     {sessionDetail.map((d) => (
@@ -456,6 +469,9 @@ export function ModalOpp({
                     ))}
                   </dl>
                 )}
+
+                {/* Plan del centro, oferta y aviso si sus features no coinciden con sus productos */}
+                {plan && <PlanBlock data={plan} />}
 
                 {/* Detalles técnicos: umbrales del detector, plegados en una fila compacta */}
                 {technical.length > 0 && (
@@ -482,7 +498,13 @@ export function ModalOpp({
               {/* ACTIVIDAD — crece para que su borde inferior coincida con el de Contacto */}
               <Section title={`Actividad · últimos ${windowDays} días`} className="flex-1 flex flex-col">
                 <div className="flex-1 min-h-0 flex flex-col">
-                  <UsageChart opportunityId={opp.id} detectedAt={opp.created_at} one={metric.one} many={metric.many} />
+                  <UsageChart
+                    opportunityId={opp.id}
+                    detectedAt={opp.created_at}
+                    one={metric.one}
+                    many={metric.many}
+                    secondary={config.usageSecondary}
+                  />
                 </div>
               </Section>
             </div>

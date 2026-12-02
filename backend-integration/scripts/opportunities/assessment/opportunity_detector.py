@@ -14,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from shared.ops_filter import load_center_access, FEATURE_NOW_LEVELS
 from shared.scoring import fetch_usage, WINDOW_DAYS, COOLDOWN_DAYS
-from assessment.pool import build_scored_pool, thresholds
+from shared.plans import (load_center_plans, fetch_plan_usage, fetch_professionals, offer_for, plan_details, NO_PLAN)
+from assessment.pool import build_scored_pool, thresholds, ASSESSMENT_FEATURES
 
 # ────── Env configuration ───────────────────────────────────────────────────────────────────────────────────────────────────────
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -117,8 +118,9 @@ REDACTA EL MENSAJE:"""
 # ── Deterministic text for the agent: the track reason plus the usage summary (no API call).
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 def build_justification(r):
-    action = ("Contactar para conocer sus necesidades." if r["kind"] == 'expansion'
-              else "Revisar su situación antes de ofrecer Assessment." if r["check_reasons"]
+    action = ("Revisar su situación antes de ofrecer Assessment." if r["check_reasons"]
+              else f"Contactar para ofrecer {r['offer']}." if r["offer"]
+              else "Contactar para conocer sus necesidades." if r["kind"] == 'expansion'
               else "Contactar para ofrecer Assessment.")
     return (
         f"{r['track_reason']}. {r['total_tests']} tests en {WINDOW_DAYS} días "
@@ -141,6 +143,7 @@ def build_trigger_details(r):
         "track_reason": r["track_reason"],
         "access": r["access"],
         "check_reasons": r["check_reasons"],
+        **plan_details(r["plan"], r["offer"], r["offer_reasons"]),
         **thresholds(),
     }
 
@@ -175,10 +178,19 @@ def run_assessment_detection(dry_run=False, dry_run_brief=False):
     cursor = conn.cursor()
 
     try:
-        access = load_center_access(cursor, feature='test_all')
+        access = load_center_access(cursor, feature=ASSESSMENT_FEATURES)
         usage = fetch_usage(cursor)
+        plans = load_center_plans(cursor, access, usage.keys())
 
-        scored = build_scored_pool(usage, access)
+        scored = build_scored_pool(usage, access, plans)
+        plan_usage = fetch_plan_usage(cursor, scored.keys())
+        professionals = fetch_professionals(cursor, scored.keys())
+        for cid, r in scored.items():
+            r["plan"] = plans.get(cid, NO_PLAN)
+            r["offer"], r["offer_reasons"] = (
+                (None, []) if r["check_reasons"]
+                else offer_for(r["plan"], professionals.get(cid), plan_usage.get(cid),
+                               high_use=r["group"] == 'expansion' and r["eligible"]))
         eligible = sorted(
             (cid for cid, r in scored.items() if r["eligible"]),
             key=lambda cid: scored[cid]["score"], reverse=True
@@ -192,6 +204,11 @@ def run_assessment_detection(dry_run=False, dry_run_brief=False):
 
         log(f"Centros con tests: {len(usage)} | En algún grupo: {len(scored)} | Elegibles: {len(eligible)}")
         log(f"Por track: {by_track} | Motivos de revisión: {by_reason} | Umbrales: {thresholds()}")
+        by_offer = {}
+        for cid in eligible:
+            key = scored[cid]["offer"] or 'sin oferta'
+            by_offer[key] = by_offer.get(key, 0) + 1
+        log(f"Ofertas: {by_offer}")
 
         if dry_run:
             log(f"Top {DRY_RUN_TOP} candidatos:")
@@ -200,7 +217,7 @@ def run_assessment_detection(dry_run=False, dry_run_brief=False):
                 log(f"  centro {cid}: score {r['score']} ({r['kind']}/{r['priority']}) "
                     f"tests {r['total_tests']}, días {r['active_days']}, "
                     f"recientes {r['tests_recent']} vs previos {r['tests_previous']} | acceso {r['access']} "
-                    f"| {r['track_reason']}")
+                    f"| {r['track_reason']} | plan {r['plan']['label']} | oferta {r['offer'] or '-'}")
             if dry_run_brief:
                 if not brief_enabled():
                     log("Briefs IA: sin OPENROUTER_API_KEY", "WARN")
@@ -259,7 +276,7 @@ def run_assessment_detection(dry_run=False, dry_run_brief=False):
                         updated_at = NOW()
                     WHERE id = %s
                 """, (r["total_tests"] if r else 0, r["active_days"] if r else 0, r["avg_daily"] if r else 0, opp_id))
-                why = ("ya no está en el top de centros con test_all" if group == 'expansion'
+                why = ("ya no está en el top de centros con Assessment" if group == 'expansion'
                        else "por debajo del mínimo" if r and r["group"] == group
                        else "sin uso de tests en la ventana o solo acceso de prueba")
                 log(f"Centro {cid}: oportunidad {opp_id} ({kind}) → 'expired' ({why})")

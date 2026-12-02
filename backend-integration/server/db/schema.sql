@@ -1,5 +1,5 @@
 -- ────── michael_db: full schema ─────────────────────────────────────────────────────────────────────────────────────────────────────
--- ── The whole structure of the database as it is after migrations 001-012 (taken from the prod pg_dump of 07/11/2026 plus the
+-- ── The whole structure of the database as it is after migrations 001-013 (taken from the prod pg_dump of 07/11/2026 plus the
 -- ──   migrations applied since). It is only for a NEW, empty database: an existing one is updated with db/migrations/.
 -- ── Run: psql -U michael -d michael_db -f backend-integration/server/db/schema.sql
 -- ── When a migration changes the structure, update this file in the same change, so both stay the same.
@@ -156,6 +156,29 @@ CREATE TABLE analytics.feature_requests (
   requested_at timestamp NOT NULL,
   status       varchar(50) DEFAULT 'pending'
 );
+
+-- Profile of each centre from the Amplitude group properties (latest snapshot; migration 013, scripts/amplitude/daily_events.py)
+CREATE TABLE analytics.center_profile (
+  center_id                       varchar(50) PRIMARY KEY,
+  num_employees                   integer,
+  num_patients                    integer,
+  parent_id                       text,
+  center_type                     text,
+  country_code                    text,
+  company_specialty               text,
+  has_extra_professionals         integer,
+  subscription_kind               text,
+  subscription_interval           text,
+  subscription_status             text,
+  subscription_features           text,
+  subscription_current_period_end timestamp,
+  subscription_canceled_at        timestamp,
+  first_subscription_created_at   timestamp,
+  last_company_login              timestamp,
+  seen_at                         timestamp NOT NULL,
+  updated_at                      timestamptz DEFAULT NOW()
+);
+CREATE INDEX idx_center_profile_parent ON analytics.center_profile (parent_id);
 
 -- Last Amplitude fetch (single row, id = 1)
 CREATE TABLE analytics.fetch_metadata (

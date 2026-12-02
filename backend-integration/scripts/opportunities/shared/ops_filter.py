@@ -59,7 +59,7 @@ def parse_date(value):
 # ────── Ops API subscriptions fetch ─────────────────────────────────────────────────────────────────────────────────────────────
 # ── Check the Token to proceed or not.
 # ── While pages is <= MAX_PAGES, we fetch all subscriptions in page (no kind filter: we want all of them).
-# ── For each sub we keep what we need: kind, status, center id, canceledAt, currentPeriodEnd and the features.
+# ── For each sub we keep what we need: kind, status, center id, canceledAt, currentPeriodEnd, the features and the Stripe id.
 # ── We then increment the page inside the loop to fetch the next page.
 # ── When we fetch an empty page, we break the loop.
 # ── Any failure (no token, failed page, exception, MAX_PAGES reached) raises OpsApiError so the caller stops.
@@ -94,6 +94,7 @@ def fetch_ops_subscriptions():
                     "canceled_at": parse_date(s.get('canceledAt')),
                     "period_end": parse_date(s.get('currentPeriodEnd')),
                     "features": {f.get('identifier') for f in (s.get('features') or []) if f.get('identifier')},
+                    "stripe_id": s.get('stripeSubscriptionId'),
                 }
 
             page += 1
@@ -132,12 +133,15 @@ def stripe_level(state):
 # ──   level: the best access level of all its subscriptions.
 # ──   feature_level: the best access level of the subscriptions that include the feature.
 # ──   had_feature: the feature is (or was) on any of its subscriptions.
-# ── feature can be None for modules that don't depend on a feature (sessions): then only level is used.
+# ──   subs: level, features and Stripe id of each subscription (shared/plans.py builds the plan of the center from them).
+# ── feature can be one feature or a set (any of them counts), or None for modules that don't depend on a feature
+# ── (sessions): then only level is used.
 # ── If the Ops API fails, OpsApiError propagates: we never continue without knowing who has test_all (fail-closed).
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 def load_center_access(cursor, feature='test_all'):
 
     ops_subs = fetch_ops_subscriptions()
+    wanted = {feature} if isinstance(feature, str) else set(feature or ())
 
     cursor.execute("""
         SELECT backend_subscription_id, current_state
@@ -157,10 +161,12 @@ def load_center_access(cursor, feature='test_all'):
         if sub["center_id"] in (None, 'None'):
             continue
         level = manual_level(sub, today) if sub["kind"] == 'manual' else stripe_level(stripe_states.get(sub_id))
-        a = access.setdefault(sub["center_id"], {"level": 'none', "feature_level": 'none', "had_feature": False})
+        a = access.setdefault(sub["center_id"], {"level": 'none', "feature_level": 'none', "had_feature": False,
+                                                 "subs": []})
+        a["subs"].append({"level": level, "features": sub["features"], "stripe_id": sub["stripe_id"]})
         if LEVEL_RANK[level] > LEVEL_RANK[a["level"]]:
             a["level"] = level
-        if feature in sub["features"]:
+        if wanted & sub["features"]:
             a["had_feature"] = True
             if LEVEL_RANK[level] > LEVEL_RANK[a["feature_level"]]:
                 a["feature_level"] = level
@@ -169,7 +175,7 @@ def load_center_access(cursor, feature='test_all'):
     for a in access.values():
         by_level[a["level"]] = by_level.get(a["level"], 0) + 1
     has_now = sum(1 for a in access.values() if a["feature_level"] in FEATURE_NOW_LEVELS)
-    log(f"Acceso por centro: {by_level}" + (f" | Con '{feature}' ahora: {has_now}" if feature else ""))
+    log(f"Acceso por centro: {by_level}" + (f" | Con {'/'.join(sorted(wanted))} ahora: {has_now}" if wanted else ""))
     return access
 
 

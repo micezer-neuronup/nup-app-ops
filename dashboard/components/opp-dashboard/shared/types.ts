@@ -31,6 +31,20 @@ export interface Opportunity {
   upsell_object?: string | null;
   upsell_owner_id?: string | null;
   upsell_owner_name?: string | null;
-  // expansion = ya tiene test_all y uso alto (pestaña "Uso alto")
-  opportunity_kind?: "upgrade" | "review" | "expansion";
+  // Assessment: upgrade, review, expansion (ya tiene test_all y uso alto, pestaña "Uso alto").
+  // Sesiones: access_review, adoption, high_use. Retención: renewal, adoption.
+  opportunity_kind?: string;
 }
+
+// trigger_details como objeto (a veces llega como texto JSON)
+export const parseTrigger = (trigger: any): Record<string, any> | null => {
+  if (!trigger) return null;
+  if (typeof trigger === "string") {
+    try {
+      return JSON.parse(trigger);
+    } catch {
+      return null;
+    }
+  }
+  return trigger;
+};

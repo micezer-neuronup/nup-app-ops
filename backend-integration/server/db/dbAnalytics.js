@@ -191,10 +191,11 @@ async function getAllOpportunities(filters = {}) {
       paramIndex++;
     }
 
-    // Each module of the dashboard only asks for its own product ('assessments', 'sessions'...)
+    // Each module of the dashboard asks for the products it shows: one ('retention') or several, comma separated
+    // ('assessments,sessions'): the modules are by action (Revisar, Uso alto…) and mix products.
     if (product) {
-      query += ` AND o.product = $${paramIndex}`;
-      params.push(product);
+      query += ` AND o.product = ANY($${paramIndex})`;
+      params.push(String(product).split(',').map((p) => p.trim()).filter(Boolean));
       paramIndex++;
     }
 
@@ -208,6 +209,13 @@ async function getAllOpportunities(filters = {}) {
 
     const result = await pool.query(query, params);
     const opportunities = result.rows;
+
+    // ── Local testing: no HubSpot calls. The sandbox doesn't have the centers, a miss is never cached, and searching one by
+    // ── one made every load of the dashboard take minutes. Name, segment, market and company come from core.centers.
+    // ── Explicit flag (not NODE_ENV): the server container can load .env.development, so NODE_ENV alone could turn it on in prod.
+    if (process.env.OPPS_SKIP_HUBSPOT === 'true') {
+      return enrichFromCenters(opportunities);
+    }
 
     // 🔥 Ejecutar en SERIE (una por una) para evitar rate limit
     const enriched = [];
@@ -267,15 +275,47 @@ async function getAllOpportunities(filters = {}) {
   }
 }
 
+// ── Same fields as the HubSpot enrichment, from core.centers in one query (development only, see getAllOpportunities).
+async function enrichFromCenters(opportunities) {
+  const ids = [...new Set(opportunities.map((o) => String(o.center_id)))];
+  const { rows } = await pool.query(
+    `SELECT nup_center_id, hubspot_company_id, COALESCE(commercial_name, name) AS name, segment, market
+     FROM core.centers WHERE nup_center_id = ANY($1)`,
+    [ids]
+  );
+  const centers = new Map(rows.map((c) => [String(c.nup_center_id), c]));
+  return opportunities.map((opp) => {
+    const c = centers.get(String(opp.center_id));
+    return {
+      ...opp,
+      hubspot_company_id: c?.hubspot_company_id || null,
+      hubspot_portal_id: null,
+      hubspot_ui_domain: 'app.hubspot.com',
+      center_name: c?.name || `Centro ${opp.center_id}`,
+      email: '-',
+      phone: '-',
+      segment: c?.segment || '-',
+      market: c?.market || '-',
+      trigger_details: opp.trigger_details || null,
+    };
+  });
+}
+
 // ── Usage per day of the opportunity's center in the last 60 days, with the metric of its module (same column and
 // ── window as shared/scoring.py): tests_finished for 'assessments', sessions_finished for 'sessions'.
+// ── 'retention' has no single metric: tests = sessions started and secondary = activities started or downloaded (the
+// ── adoption signal: activities without sessions). secondary is null for the other modules (UsageChart draws it only if it comes).
 // ── generate_series fills the days without usage with 0. recent = the last 30 days used for the trend.
 async function getOpportunityUsage(opportunityId) {
   try {
     const result = await pool.query(
       `SELECT
          to_char(d.day, 'YYYY-MM-DD') AS date,
-         COALESCE(SUM(CASE WHEN o.product = 'sessions' THEN s.sessions_finished ELSE s.tests_finished END), 0)::int AS tests,
+         COALESCE(SUM(CASE o.product WHEN 'sessions' THEN s.sessions_finished
+                                     WHEN 'retention' THEN s.sessions_started
+                                     ELSE s.tests_finished END), 0)::int AS tests,
+         CASE WHEN MAX(o.product) = 'retention'
+              THEN COALESCE(SUM(s.activities_started + s.exercises_downloaded + s.materials_downloaded), 0)::int END AS secondary,
          d.day >= CURRENT_DATE - INTERVAL '30 days' AS recent
        FROM commercial_opportunity o
        CROSS JOIN generate_series(CURRENT_DATE - INTERVAL '60 days', CURRENT_DATE - INTERVAL '1 day', INTERVAL '1 day') AS d(day)

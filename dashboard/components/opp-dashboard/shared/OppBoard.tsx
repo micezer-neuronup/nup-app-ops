@@ -5,11 +5,12 @@ import { Search, HelpCircle, X, Sparkles } from "lucide-react";
 import { ModalOpp } from "./ModalOpp";
 import { AssignUpsellModal } from "./AssignUpsellModal";
 import { OpportunityList, trendOf, trendSortValue, isRecent, NEW_DAYS, type SortKey, type SortDir } from "./OpportunityList";
-import type { Opportunity } from "./types";
+import { parseTrigger, type Opportunity } from "./types";
 import { OppHeader } from "./OppHeader";
 import { LegendButton } from "./LegendButton";
 import { getTrack, REASON_META } from "./PriorityBadge";
-import { MODULE_CONFIGS } from "../moduleConfigs";
+import { MODULE_CONFIGS, productsOf } from "../moduleConfigs";
+import { sourceConfig } from "../sources";
 import type { OppModuleKey } from "../modules";
 
 // Reexporta los tipos para mantener compatibilidad con imports existentes
@@ -19,8 +20,9 @@ const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL || "";
 
 type PriorityFilter = "all" | "alta" | "media";
 
-// ---------- TABLERO COMÚN DE UN MÓDULO (assessment, sessions…) ----------
-// Pestañas, métrica, textos y etiquetas salen de la config del módulo (<modulo>/config.ts, ver moduleConfigs.ts)
+// ---------- TABLERO COMÚN DE UN MÓDULO (Ampliar plan, Uso alto, Revisar, Adopción, Retención, Gestionadas) ----------
+// Pestañas, métrica, textos y etiquetas salen de la config del módulo (ver moduleConfigs.ts). Un módulo puede mezclar
+// productos (config.products): el modal de cada oportunidad usa la config de su producto (sources.ts).
 export function OppBoard({ moduleKey }: { moduleKey: OppModuleKey }) {
   const config = MODULE_CONFIGS[moduleKey]!;
   const [allOpportunities, setAllOpportunities] = useState<Opportunity[]>([]);
@@ -44,7 +46,7 @@ export function OppBoard({ moduleKey }: { moduleKey: OppModuleKey }) {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${SERVER_URL}/api/opportunities?product=${encodeURIComponent(config.product)}`, {
+      const res = await fetch(`${SERVER_URL}/api/opportunities?product=${encodeURIComponent(productsOf(config))}`, {
         headers: { "ngrok-skip-browser-warning": "true" },
       });
       if (!res.ok) throw new Error(`Error ${res.status}: ${res.statusText}`);
@@ -111,8 +113,11 @@ export function OppBoard({ moduleKey }: { moduleKey: OppModuleKey }) {
     const filtered =
       (priorityFilter === "all" ? base : base.filter((o) => getTrack(o.trigger_details).priority === priorityFilter))
         .filter((o) => !newOnly || isRecent(o));
+    const column = config.columns?.find((c) => c.key === sort.key && c.sortValue);
     const value = (o: Opportunity) =>
-      sort.key === "score"
+      column
+        ? column.sortValue!(o, parseTrigger(o.trigger_details))
+        : sort.key === "score"
         ? o.score || 0
         : sort.key === "tests"
         ? o.total_tests_60d || 0
@@ -121,7 +126,7 @@ export function OppBoard({ moduleKey }: { moduleKey: OppModuleKey }) {
         : trendSortValue(trendOf(o, config.metric.prefix));
     const dir = sort.dir === "desc" ? -1 : 1;
     return [...filtered].sort((a, b) => (value(a) - value(b)) * dir);
-  }, [activeTab, priorityFilter, newOnly, sort, tabList, config.metric.prefix]);
+  }, [activeTab, priorityFilter, newOnly, sort, tabList, config.metric.prefix, config.columns]);
 
   // Oportunidades nuevas (últimos NEW_DAYS días) en la pestaña activa, para el botón "Nuevas"
   const newInTab = useMemo(() => {
@@ -351,6 +356,7 @@ export function OppBoard({ moduleKey }: { moduleKey: OppModuleKey }) {
         {/* ================= LISTA ================= */}
         <OpportunityList
           metric={config.metric}
+          columns={config.columns}
           opportunities={visible}
           emptyText={currentTab.empty}
           sort={sort}
@@ -366,7 +372,7 @@ export function OppBoard({ moduleKey }: { moduleKey: OppModuleKey }) {
 
       {selectedOpp && (
         <ModalOpp
-          config={config}
+          config={sourceConfig(selectedOpp, config)}
           opp={selectedOpp}
           onClose={() => setSelectedOpp(null)}
           onReview={handleMarkAsReviewed}

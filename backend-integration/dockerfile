@@ -1,7 +1,7 @@
 # -----------------------------
-# Base image: Node:18.19.1-slim
+# Base image: node:22-slim (Node 18 sin soporte; OpenSSL vulnerable)
 # -----------------------------
-FROM node:18.19.1-slim
+FROM node:22-slim
 
 # -----------------------------
 # The folder we create inside the container for our app

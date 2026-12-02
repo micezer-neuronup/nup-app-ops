@@ -57,12 +57,14 @@ const { syncSingleSubscriptionToHubspot,
 // ─── 5. Zoho scripts to aggregate nup_center_id to invoices. (Zoho cron job is currently deactivated)
 // ─── 6. Sessions opportunity detector script.
 // ─── 7. HubSpot reconciliation script (subscriptions in HubSpot aligned with the database).
+// ─── 8. Retention opportunity detector script.
 // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const daily_stats_path = path.join(__dirname, '../scripts/amplitude/daily_events.py');
 const opportunity_detector_path = path.join(__dirname, '../scripts/opportunities/assessment/opportunity_detector.py');
 const opportunity_daily_activity_path = path.join(__dirname, '../scripts/opportunities/assessment/daily_usage_detector.py');
 const manualSyncScriptPath = path.join(__dirname, 'scripts/fullBackfillManual.js');
 const sessions_detector_path = path.join(__dirname, '../scripts/opportunities/sessions/sessions_detector.py');
+const retention_detector_path = path.join(__dirname, '../scripts/opportunities/retention/retention_detector.py');
 const hubspotReconcileScriptPath = path.join(__dirname, 'scripts/reconcileHubspotStatuses.js');
 // const zoho_script_Path = path.join(__dirname, '../python-jobs/zoho_daily_worker.py');
 
@@ -240,7 +242,7 @@ app.get('/api/company-data', async (req, res) => {
 // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 app.get('/api/opportunities', async (req, res) => {
   try {
-    // ?product=assessments | sessions: each module of the dashboard only gets its own opportunities
+    // ?product=assessments | sessions | retention, or several comma separated: each module gets the products it shows
     const opportunities = await getAllOpportunities({ product: req.query.product });
     res.json(opportunities);
   } catch (error) {
@@ -538,6 +540,37 @@ cron.schedule('30 6 * * 1', () => {
       log("INFO", "CRON_SESSIONS", "Sessions detector finished successfully.");
     } else {
       log("WARN", "CRON_SESSIONS", `Sessions detector exited with code ${code}`);
+    }
+  });
+});
+
+
+// ────── Cron job: Retention opportunity detection ────────────────────────────
+// ─── Weekly, Monday 06:45 (after the Sessions detector). Runs scripts/opportunities/retention/retention_detector.py
+// ─── (product 'retention': renewals at risk and adoption of sessions; it doesn't call the Ops API).
+// ───────────────────────────────────────────────────────────────────────────
+cron.schedule('45 6 * * 1', () => {
+  log("INFO", "CRON", "Starting retention opportunity detection job...");
+
+  const pyProcess = spawn('python3', ['-u', retention_detector_path]);
+
+  pyProcess.stdout.on('data', (data) => {
+    data.toString().split('\n').forEach(line => {
+      if (line.trim()) log("INFO", "CRON_RETENTION", line.trim());
+    });
+  });
+
+  pyProcess.stderr.on('data', (data) => {
+    data.toString().split('\n').forEach(line => {
+      if (line.trim()) log("ERROR", "CRON_RETENTION", line.trim());
+    });
+  });
+
+  pyProcess.on('close', (code) => {
+    if (code === 0) {
+      log("INFO", "CRON_RETENTION", "Retention detector finished successfully.");
+    } else {
+      log("WARN", "CRON_RETENTION", `Retention detector exited with code ${code}`);
     }
   });
 });
