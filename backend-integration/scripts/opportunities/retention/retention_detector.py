@@ -1,10 +1,11 @@
 # ────── Documented ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 # ── Weekly detection of the Retention opportunities (product 'retention' in commercial_opportunity).
 # ── Who (profile risk of Product, retention/risk_model.py), when (end of the paid plan, invoices) and what to do (usage):
-# ── the kinds and their thresholds are in retention/pool.py. No AI brief for now.
+# ── the kinds and their thresholds are in retention/pool.py. AI brief only for renewal (retention/brief.py), after the
+# ── main commit, like Assessment and Sessions; adoption has a fixed guide in the dashboard.
 # ── Same lifecycle as Sessions: open ones are refreshed (their kind can change), pending ones that are no longer eligible
 # ── expire, completed ones inside COOLDOWN_DAYS are refreshed but never expire, and the rest of the eligible centres are new.
-# ── Run: retention_detector.py [--dry-run [--calibrate]]
+# ── Run: retention_detector.py [--dry-run [--calibrate] [--brief]]
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 import os
 import sys
@@ -21,6 +22,8 @@ from shared.scoring import WINDOW_DAYS, COOLDOWN_DAYS
 import retention.pool as pool
 from retention.pool import build_pool, fetch_centres, thresholds
 from shared.plans import load_db_center_plans, fetch_plan_usage, offer_for, plan_details
+from shared.ai_brief import write_briefs, fetch_context, brief_enabled
+from retention.brief import generate_brief, signature, has_brief
 
 # ────── Env configuration ───────────────────────────────────────────────────────────────────────────────────────────────────────
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -33,6 +36,7 @@ load_dotenv(dotenv_path=env_path)
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 PRODUCT = 'retention'
 DRY_RUN_TOP = 15
+DRY_RUN_BRIEFS = 5
 KIND_ORDER = ("renewal", "adoption")
 
 
@@ -177,7 +181,7 @@ def build_trigger_details(r):
 # ── fetch_centres gets the universe with invoices, profile and usage (retention/pool.py); build_pool gives each centre its kind.
 # ── With --dry-run we only print the counts and the top candidates of each kind, nothing is written.
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-def run_retention_detection(dry_run=False, calibrate=False):
+def run_retention_detection(dry_run=False, calibrate=False, dry_run_brief=False):
     log(f"=== INICIANDO DETECCIÓN SEMANAL DE RETENCIÓN ({WINDOW_DAYS} días){' [DRY RUN]' if dry_run else ''} ===")
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -214,10 +218,20 @@ def run_retention_detection(dry_run=False, calibrate=False):
                         f"renueva {r['renewal_date']} ({r['renewal_source']}) | facturado 12m {r['invoiced_12m']:.0f} € | "
                         f"profesionales {r['employees']} | {r['segment_name']} | {r['track_reason']} | "
                         f"plan {r['plan']['label']} | oferta {r['offer'] or '-'}")
+            if dry_run_brief:
+                if not brief_enabled():
+                    log("Briefs IA: sin OPENROUTER_API_KEY", "WARN")
+                    return
+                top = [cid for cid in eligible if has_brief(scored[cid])][:DRY_RUN_BRIEFS]
+                context = fetch_context(cursor, top)
+                log(f"Briefs IA de los top {len(top)} de renovación (no se guardan):")
+                for cid in top:
+                    brief = generate_brief(cid, scored[cid], context.get(cid))
+                    log(f"  centro {cid} [{signature(scored[cid])}]: {json.dumps(brief, ensure_ascii=False)}")
             return
 
         cursor.execute("""
-            SELECT id, center_id, status, opportunity_kind
+            SELECT id, center_id, status, opportunity_kind, ai_brief IS NOT NULL, ai_brief_signature
             FROM commercial_opportunity
             WHERE product = %s
               AND (status = 'pending'
@@ -226,8 +240,9 @@ def run_retention_detection(dry_run=False, calibrate=False):
         open_rows = cursor.fetchall()
         blocked_centers = {str(row[1]) for row in open_rows}
 
+        pending_briefs = []
         refreshed = expired = 0
-        for opp_id, center_id, status, kind in open_rows:
+        for opp_id, center_id, status, kind, brief_saved, brief_signature in open_rows:
             cid = str(center_id)
             r = scored.get(cid)
             if r and r["eligible"]:
@@ -248,6 +263,13 @@ def run_retention_detection(dry_run=False, calibrate=False):
                 refreshed += 1
                 if kind != r["kind"]:
                     log(f"Centro {cid}: oportunidad {opp_id} cambia de {kind} a {r['kind']}")
+                if has_brief(r):
+                    if not brief_saved or brief_signature != signature(r):
+                        pending_briefs.append((opp_id, cid, r))
+                elif brief_saved:
+                    # ── It moved to a kind without AI brief: the old one no longer applies
+                    cursor.execute("UPDATE commercial_opportunity SET ai_brief = NULL, ai_brief_at = NULL, "
+                                   "ai_brief_signature = NULL WHERE id = %s", (opp_id,))
             elif status == 'pending':
                 total, days, avg = usage_cols(r) if r else (0, 0, 0)
                 cursor.execute("""
@@ -281,9 +303,14 @@ def run_retention_detection(dry_run=False, calibrate=False):
             opp_id = cursor.fetchone()[0]
             log(f"✅ Oportunidad ID {opp_id} ({r['kind']}/{r['priority']}) creada para centro {cid} (score: {r['score']})")
             new_opportunities += 1
+            if has_brief(r):
+                pending_briefs.append((opp_id, cid, r))
 
         conn.commit()
         log(f"Total nuevas oportunidades: {new_opportunities} | refrescadas: {refreshed} | expiradas: {expired}")
+
+        # ── After the main commit: if OpenRouter fails, the opportunities are already saved
+        write_briefs(conn, cursor, pending_briefs, generate_brief, signature)
 
     except Exception as e:
         log(f"Error en detección de retención: {e}", "ERROR")
@@ -294,4 +321,5 @@ def run_retention_detection(dry_run=False, calibrate=False):
 
 
 if __name__ == "__main__":
-    run_retention_detection(dry_run="--dry-run" in sys.argv, calibrate="--calibrate" in sys.argv)
+    run_retention_detection(dry_run="--dry-run" in sys.argv, calibrate="--calibrate" in sys.argv,
+                            dry_run_brief="--brief" in sys.argv)

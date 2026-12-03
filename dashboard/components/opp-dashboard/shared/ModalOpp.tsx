@@ -19,6 +19,7 @@ import {
   ChevronRight,
   Undo2,
   Sparkles,
+  BookOpen,
 } from "lucide-react";
 import { HubSpotIcon } from "./HubSpotIcon";
 import { PriorityBadge, getTrack, checkReasons, REASON_META } from "./PriorityBadge";
@@ -27,6 +28,8 @@ import { UsageChart } from "./UsageChart";
 import { PlanBlock, planOf, PLAN_KEYS } from "./PlanInfo";
 import { trendOf, TrendCell } from "./OpportunityList";
 import { parseTrigger, type Opportunity } from "./types";
+import { caseOf } from "../cases";
+import { GUIDES } from "../guides";
 import type { ModuleConfig } from "./moduleConfig";
 
 // ---------- HELPERS ----------
@@ -305,6 +308,10 @@ export function ModalOpp({
   };
 
   const td = parseTrigger(opp.trigger_details);
+  // Sugerencia de enfoque: el brief de IA si lo hay; si no, la guía fija de su caso (guides.ts)
+  const aiBrief = opp.ai_brief?.summary ? opp.ai_brief : null;
+  const caseKey = caseOf(opp);
+  const brief = aiBrief ?? (caseKey ? GUIDES[caseKey] : null);
   const trackReason = getTrack(opp.trigger_details).reason;
   const { metric } = config;
   const trend = trendOf(opp, metric.prefix);
@@ -511,17 +518,21 @@ export function ModalOpp({
 
             {/* COLUMNA DERECHA */}
             <div className="md:col-span-5 flex flex-col gap-4 min-w-0">
-              {/* SUGERENCIA DE ENFOQUE (IA) — solo si el job semanal la ha generado */}
-              {opp.ai_brief?.summary && (
+              {/* SUGERENCIA DE ENFOQUE — brief de IA del job semanal o, si no hay, la guía fija del caso */}
+              {brief && (
                 <section className="bg-card rounded-lg p-4 border border-border/60 shadow-sm">
                   <div className="flex items-center justify-between gap-2 mb-2.5">
-                    <h3 className={sectionTitle}>Sugerencia de enfoque</h3>
-                    <Tag tone="cyan" icon={Sparkles} label="IA" title="Generada automáticamente con los datos de uso del centro" />
+                    <h3 className={sectionTitle}>{aiBrief ? "Sugerencia de enfoque" : "Cómo proceder"}</h3>
+                    {aiBrief ? (
+                      <Tag tone="cyan" icon={Sparkles} label="IA" title="Generada automáticamente con los datos de uso del centro" />
+                    ) : (
+                      <Tag tone="neutral" icon={BookOpen} label="Guía" title="Pasos a seguir en todos los casos de este tipo" />
+                    )}
                   </div>
-                  <p className="text-sm text-foreground leading-relaxed">{opp.ai_brief.summary}</p>
-                  {opp.ai_brief.points?.length > 0 && (
+                  <p className="text-sm text-foreground leading-relaxed">{brief.summary}</p>
+                  {brief.points?.length > 0 && (
                     <ul className="mt-2 flex flex-col gap-1.5">
-                      {opp.ai_brief.points.map((point, i) => (
+                      {brief.points.map((point, i) => (
                         <li key={i} className="flex gap-2 text-sm text-foreground leading-relaxed">
                           <span className="text-[#00a4c2] shrink-0" aria-hidden>
                             •
@@ -531,7 +542,7 @@ export function ModalOpp({
                       ))}
                     </ul>
                   )}
-                  {opp.ai_brief_at && (
+                  {aiBrief && opp.ai_brief_at && (
                     <p className="mt-2.5 text-xs text-foreground/50">Generada el {formatDateShort(opp.ai_brief_at)}</p>
                   )}
                 </section>
