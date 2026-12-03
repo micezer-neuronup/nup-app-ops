@@ -101,5 +101,22 @@ def build_prompt(r, ctx=None):
     return "\n".join(lines)
 
 
+# ── The model doesn't always put the overdue renewal or the pending payment first (prod dry run 03/12/2026), so when it
+# ──   leaves it out we add it in front of the first point ourselves.
+def _must_clarify(r):
+    first = []
+    if r["days_to_renewal"] < 0:
+        first.append(f"La renovación venció hace {-r['days_to_renewal']} días")
+    if r.get("pending_payment"):
+        first.append("tiene un pago pendiente" if first else "Tiene un pago pendiente")
+    return (" y ".join(first) + ": aclararlo primero. ") if first else ""
+
+
 def generate_brief(center_id, r, ctx):
-    return call_brief(center_id, SYSTEM_PROMPT, build_prompt(r, ctx))
+    brief = call_brief(center_id, SYSTEM_PROMPT, build_prompt(r, ctx))
+    prefix = _must_clarify(r)
+    if brief and prefix:
+        point = brief["points"][0]
+        if "venc" not in point.lower() and "pago" not in point.lower():
+            brief["points"][0] = prefix + point
+    return brief
