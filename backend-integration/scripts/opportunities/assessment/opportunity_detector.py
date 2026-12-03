@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from shared.ops_filter import load_center_access, FEATURE_NOW_LEVELS, collapse_review_by_parent, org_note
 from shared.scoring import fetch_usage, WINDOW_DAYS, COOLDOWN_DAYS
 from shared.plans import (load_center_plans, fetch_plan_usage, fetch_professionals, offer_for, plan_details, NO_PLAN)
-from assessment.pool import build_scored_pool, thresholds, ASSESSMENT_FEATURES
+from assessment.pool import build_scored_pool, thresholds, ASSESSMENT_FEATURES, is_review
 
 # ────── Env configuration ───────────────────────────────────────────────────────────────────────────────────────────────────────
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -118,7 +118,7 @@ REDACTA EL MENSAJE:"""
 # ── Deterministic text for the agent: the track reason plus the usage summary (no API call).
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 def build_justification(r):
-    action = ("Revisar su situación antes de ofrecer Assessment." if r["check_reasons"]
+    action = ("Revisar su situación antes de ofrecer Assessment." if is_review(r)
               else f"Contactar para ofrecer {r['offer']}." if r["offer"]
               else "Contactar para conocer sus necesidades." if r["kind"] == 'expansion'
               else "Contactar para ofrecer Assessment.")
@@ -156,7 +156,8 @@ def build_trigger_details(r):
 # ── fetch_usage gets the 60 days usage of every center from daily_stats in one query.
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 # ── build_scored_pool puts every center with tests in a group and scores it (see assessment/pool.py):
-# ──   'assessment': without test_all now. Verified customers go to Pendientes, the ones with check_reasons to Revisar.
+# ──   'assessment': without test_all now. Verified customers go to Pendientes, the ones with a check reason other than
+# ──   had_test_all_before to Revisar (is_review).
 # ──   'expansion': verified customers with test_all now, only the top percentile (Uso alto con Assessment).
 # ── kind 'review' = had test_all (recovery track), 'upgrade' = never had it, 'expansion' = has it now.
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -185,13 +186,13 @@ def run_assessment_detection(dry_run=False, dry_run_brief=False):
         plans = load_center_plans(cursor, access, usage.keys())
 
         scored = build_scored_pool(usage, access, plans)
-        collapse_review_by_parent(cursor, scored, lambda r: bool(r["check_reasons"]))
+        collapse_review_by_parent(cursor, scored, is_review)
         plan_usage = fetch_plan_usage(cursor, scored.keys())
         professionals = fetch_professionals(cursor, scored.keys())
         for cid, r in scored.items():
             r["plan"] = plans.get(cid, NO_PLAN)
             r["offer"], r["offer_reasons"] = (
-                (None, []) if r["check_reasons"]
+                (None, []) if is_review(r)
                 else offer_for(r["plan"], professionals.get(cid), plan_usage.get(cid),
                                high_use=r["group"] == 'expansion' and r["eligible"]))
         eligible = sorted(

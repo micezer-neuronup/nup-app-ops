@@ -1,15 +1,20 @@
 # ────── Assessment AI brief ─────────────────────────────────────────────────────────────────────────────────────────────────────
 # ── The Assessment prompt for the brief (the OpenRouter call and the checks live in shared/ai_brief.py).
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-from shared.ai_brief import call_brief, context_lines, trend_dir, TREND_TEXT, ACCESS_CHECK_TEXT
+from shared.ai_brief import call_brief, context_lines, trend_dir, TREND_TEXT, ACCESS_CHECK_TEXT, review_system_prompt, org_lines
+from assessment.pool import is_review
 from shared.scoring import WINDOW_DAYS, TREND_DAYS
 
 
 # ────── Signature ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 # ── signature = what has to change for the brief to be regenerated: kind, priority, trend direction and check reasons.
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+# ── PROMPT_VERSION goes first: changing the prompts regenerates every brief.
+PROMPT_VERSION = 'v2'
+
+
 def signature(r):
-    return f"{r['kind']}|{r['priority']}|{trend_dir(r)}|{','.join(sorted(r.get('check_reasons') or []))}"
+    return f"{PROMPT_VERSION}|{r['kind']}|{r['priority']}|{trend_dir(r)}|{','.join(sorted(r.get('check_reasons') or []))}"
 
 
 # ────── Prompt ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -25,6 +30,7 @@ CHECK_TEXT = {
     **ACCESS_CHECK_TEXT,
     "test_all_unverified": "Tiene test_all en una suscripción que no está verificada.",
     "had_test_all_before": "Tuvo test_all antes.",
+    "plan_mismatch": "Sus features no coinciden con los productos que paga en Stripe.",
 }
 
 SYSTEM_PROMPT = """Eres un asistente del equipo comercial y de Customer Success de NeuronUP, una plataforma de neurorrehabilitación para centros y profesionales.
@@ -38,7 +44,7 @@ Reglas:
   (cítalo) y dice qué mencionar o preguntar al centro. Ejemplos de forma:
   "Hacen 5 tests por día activo: preguntar cómo gestionan hoy las evaluaciones."
   "El uso de tests cae a la mitad en el último mes: conviene preguntar si ha cambiado algo en el equipo."
-- Si hay algo "A revisar", el primer enfoque debe tratarlo (verificar la suscripción, retener o regularizar el acceso).
+- No menciones la suscripción ni pidas verificarla.
 - Si el centro tuvo test_all antes, uno de los enfoques debe tratar esa recuperación.
 - Si ya tiene test_all, no ofrezcas Assessment: pregunta por sus necesidades.
 - Un dato a 0 puede ser relevante, pero no lo presentes como un problema del centro.
@@ -51,7 +57,9 @@ def build_prompt(r, ctx):
     lines = [
         "DATOS DEL CENTRO:",
         f"- Situación: {TRACK_TEXT.get(r['kind'], r['kind'])}",
-        *[f"- A revisar: {CHECK_TEXT[c]}" for c in (r.get('check_reasons') or []) if c in CHECK_TEXT],
+        *[f"- A revisar: {CHECK_TEXT[c]}" for c in (r.get('check_reasons') or [])
+          if c in CHECK_TEXT and (is_review(r) or c == 'had_test_all_before')],
+        *org_lines(r),
         ("- Uso de tests: de los que más usan tests entre los centros con test_all" if r["kind"] == "expansion"
          else "- Uso de tests: de los que más usan tests entre los centros sin test_all" if r["priority"] == "alta"
          else "- Uso de tests: constante"),
@@ -64,5 +72,9 @@ def build_prompt(r, ctx):
     return "\n".join(lines)
 
 
+REVIEW_PROMPT = review_system_prompt("los tests de Assessment")
+
+
 def generate_brief(center_id, r, ctx):
-    return call_brief(center_id, SYSTEM_PROMPT, build_prompt(r, ctx))
+    system = REVIEW_PROMPT if is_review(r) else SYSTEM_PROMPT
+    return call_brief(center_id, system, build_prompt(r, ctx))

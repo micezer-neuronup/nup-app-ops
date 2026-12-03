@@ -127,6 +127,41 @@ ACCESS_CHECK_TEXT = {
 }
 
 
+# ────── Revisar brief ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+# ── Revisar is not about how the centre uses the product: it uses it with access but without a paid subscription we can
+# ──   verify. The brief tells the person what to check about the company first and, if it uses without paying, how to
+# ──   bring it up as a potential customer. With the usage prompt the model asked "difficulties completing sessions?" to
+# ──   centres finishing 96 of 100 (prod, 03/12/2026). usage_name: "las sesiones", "los tests de Assessment"…
+# ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+def review_system_prompt(usage_name):
+    return f"""Eres un asistente del equipo comercial y de Customer Success de NeuronUP, una plataforma de neurorrehabilitación para centros y profesionales.
+Preparas un briefing breve para la persona que va a revisar un centro que usa {usage_name} con acceso, pero sin una suscripción de pago que podamos verificar.
+Si el centro usa la plataforma sin pagar, es un cliente potencial: hay que regularizarlo.
+
+Reglas:
+- Usa SOLO los datos que te dan. No inventes hechos, cifras ni motivos.
+- "summary": 1 frase con qué hay que verificar (el dato "A revisar") y cuánto usa el centro (una cifra concreta).
+- "points": exactamente 2, en este orden:
+  1. Qué comprobar de la empresa antes de contactar (suscripción, facturación, si la paga otro centro de su organización), según "A revisar".
+  2. Si usa sin pagar: cómo plantear el contacto como cliente potencial, con su uso como argumento (cita una cifra).
+  Ejemplos de forma:
+  "Comprobar si la empresa tiene una suscripción o factura vigente: su suscripción manual venció y no consta renovación."
+  "Terminó 1.600 sesiones en 60 días: si no paga, plantear la regularización como cliente con el uso que ya hace."
+- No preguntes por dificultades, satisfacción ni por cómo usan la plataforma: el centro la usa con normalidad.
+- Si hay un dato "Organización", el primer punto lo dice con su número de centros: hay que comprobar la suscripción de toda la organización, no la de un centro.
+- Los ejemplos son solo de forma: escribe con los datos y el motivo de este centro.
+- No ofrezcas ningún plan concreto. No uses términos internos: score, percentil, prioridad, "top X%", track.
+- Tono sugerente y profesional, en español, sin saludos. Cada frase con menos de 25 palabras.
+- Responde SOLO con JSON: {{"summary": "...", "points": ["...", "..."]}}"""
+
+
+def org_lines(r):
+    centres = r.get("org_centres")
+    if not centres:
+        return []
+    return [f"- Organización: {len(centres)} centros de la misma organización están en la misma situación"]
+
+
 # ────── Generation ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 # ── One call per center. The answer has to be JSON with a summary and exactly two points, each one not too long.
 # ── Any error (network, HTTP, JSON, shape) logs a warning and returns None.

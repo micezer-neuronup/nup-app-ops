@@ -5,7 +5,7 @@
 # ── Assigned sessions are left out of the prompt: many centers start sessions without assigning them, and with the number
 # ──   in front of it the model kept suggesting "assign more sessions" even when told not to (prod dry run, 03/11/2026).
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-from shared.ai_brief import call_brief, context_lines, trend_dir, TREND_TEXT, ACCESS_CHECK_TEXT
+from shared.ai_brief import call_brief, context_lines, trend_dir, TREND_TEXT, ACCESS_CHECK_TEXT, review_system_prompt, org_lines
 from shared.scoring import WINDOW_DAYS, TREND_DAYS
 
 PREFIX = 'sessions'
@@ -14,8 +14,12 @@ PREFIX = 'sessions'
 # ────── Signature ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 # ── signature = what has to change for the brief to be regenerated: kind, priority, trend direction and check reasons.
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+# ── PROMPT_VERSION goes first: changing the prompts regenerates every brief.
+PROMPT_VERSION = 'v2'
+
+
 def signature(r):
-    return f"{r['kind']}|{r['priority']}|{trend_dir(r, PREFIX)}|{','.join(sorted(r.get('check_reasons') or []))}"
+    return f"{PROMPT_VERSION}|{r['kind']}|{r['priority']}|{trend_dir(r, PREFIX)}|{','.join(sorted(r.get('check_reasons') or []))}"
 
 
 # ────── Prompt ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -26,6 +30,13 @@ KIND_TEXT = {
     "access_review": "Usa las sesiones, pero su suscripción no está verificada.",
 }
 
+# ── What each kind is about: the brief only talks about that (high_use and adoption share SYSTEM_PROMPT, access_review
+# ──   has its own, see shared/ai_brief.py).
+KIND_GOAL = {
+    "high_use": "Objetivo: entender sus necesidades (equipo, pacientes, plan). No preguntes por dificultades: terminan casi todas las sesiones.",
+    "adoption": "Objetivo: entender por qué terminan pocas de las sesiones que inician (dificultades, formación).",
+}
+
 SYSTEM_PROMPT = """Eres un asistente del equipo comercial y de Customer Success de NeuronUP, una plataforma de neurorrehabilitación para centros y profesionales.
 Preparas un briefing breve para la persona que va a contactar a un centro por su uso de las sesiones de la plataforma.
 
@@ -33,12 +44,10 @@ Reglas:
 - Usa SOLO los datos que te dan. No inventes hechos, cifras ni motivos.
 - No ofrezcas ningún producto ni plan concreto, y no atribuyas beneficios a nada: el objetivo es entender al centro.
 - "summary": 1 frase que describa cómo usa el centro las sesiones, con al menos una cifra concreta.
-- "points": exactamente 2 enfoques para la conversación. Cada uno se apoya en un dato concreto distinto
-  (cítalo) y dice qué mencionar o preguntar al centro. Ejemplos de forma:
-  "Terminan 6 de cada 10 sesiones que inician: preguntar si los pacientes encuentran alguna dificultad."
-  "Sus sesiones han bajado de 80 a 20 en un mes: conviene preguntar si ha cambiado algo en el equipo."
-- Si hay algo "A revisar", el primer enfoque debe tratarlo (verificar la suscripción, retener o regularizar el acceso).
-  Si NO hay nada "A revisar", no menciones la suscripción ni pidas verificarla.
+- "points": exactamente 2 enfoques para la conversación, ambos al servicio del "Objetivo". Cada uno se apoya en un
+  dato concreto distinto (cítalo) y dice qué mencionar o preguntar al centro. Ejemplo de forma:
+  "Sus sesiones han subido de 150 a 240 en un mes: preguntar si ha crecido el equipo o el número de pacientes."
+- No menciones la suscripción ni pidas verificarla.
 - Céntrate en las sesiones. El "Resto de uso" es solo contexto: no lo conviertas en un enfoque salvo que esté
   claramente relacionado con la situación del centro.
 - Las sesiones iniciadas y finalizadas son datos distintos: no las sumes.
@@ -53,7 +62,9 @@ def build_prompt(r, ctx):
     lines = [
         "DATOS DEL CENTRO:",
         f"- Situación: {KIND_TEXT.get(r['kind'], r['kind'])}",
+        *([KIND_GOAL[r['kind']]] if r['kind'] in KIND_GOAL else []),
         *[f"- A revisar: {ACCESS_CHECK_TEXT[c]}" for c in (r.get('check_reasons') or []) if c in ACCESS_CHECK_TEXT],
+        *org_lines(r),
         f"- Sesiones finalizadas en {WINDOW_DAYS} días: {r['total_sessions']}, en {r['active_days']} días con sesiones "
         f"(media {r['avg_daily']:.1f} por día activo)",
         f"- Sesiones iniciadas en {WINDOW_DAYS} días: {r['sessions_started']}",
@@ -71,5 +82,9 @@ def build_prompt(r, ctx):
     return "\n".join(lines)
 
 
+REVIEW_PROMPT = review_system_prompt("las sesiones")
+
+
 def generate_brief(center_id, r, ctx):
-    return call_brief(center_id, SYSTEM_PROMPT, build_prompt(r, ctx))
+    system = REVIEW_PROMPT if r["kind"] == 'access_review' else SYSTEM_PROMPT
+    return call_brief(center_id, system, build_prompt(r, ctx))

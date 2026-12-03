@@ -156,7 +156,8 @@ DB_HOST=localhost ../venv/bin/python sessions/sessions_detector.py --dry-run    
 - **Brief de IA (`shared/ai_brief.py` + `<modulo>/brief.py`)**: lo genera el job semanal, con OpenRouter y `gpt-4o-mini`.
   - Contenido: `{summary, points[2]}`, guardado en `ai_brief`, `ai_brief_at` y `ai_brief_signature` (migración 002).
   - Datos: solo el scoring y el resto de columnas de `daily_stats`. Nada de HubSpot ni datos de contacto.
-  - Se genera **después** del commit principal, y se regenera solo si cambia la firma `kind|priority|trend_dir|check_reasons`. Hay un tope de 50 por ejecución.
+  - Se genera **después** del commit principal, y se regenera solo si cambia la firma `PROMPT_VERSION|kind|priority|trend_dir|check_reasons` (subir `PROMPT_VERSION` en `<modulo>/brief.py` regenera todos). Hay un tope de 50 por ejecución, por score: las que no entran se generan en la siguiente.
+  - Un prompt por caso: Revisar usa `review_system_prompt` (`shared/ai_brief.py`): qué comprobar de la empresa y, si usa sin pagar, plantearlo como cliente potencial; nada de preguntas de uso. Uso alto y Adopción llevan su objetivo (`KIND_GOAL` en Sesiones). En Assessment, Revisar = `is_review` (cualquier motivo menos `had_test_all_before`, que es Ampliar plan y sí recibe oferta).
   - Las sesiones van al prompt por separado (iniciadas, finalizadas), nunca sumadas. Las asignadas no se envían: el modelo acababa sugiriendo "asignar más sesiones". `sessions_created` siempre es 0 porque `Session - Created` está en `IGNORED_EVENTS`.
   - Si falla, solo deja un aviso y el job sigue.
   - Para revisar el tono sin escribir nada: `--dry-run --brief`.

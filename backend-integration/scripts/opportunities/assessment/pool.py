@@ -39,6 +39,12 @@ REASON_TEXT = {
 # ──   also goes to Revisar ('plan_mismatch'): the offer depends on its features.
 # ── Returns a dict center_id -> usage + score, parts, group, eligible, priority, kind, access, check_reasons, track_reason.
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+# ── Revisar = any check reason except had_test_all_before (that one is a recovery and stays in Ampliar plan, as in the
+# ──   dashboard: cases.ts). Used for the offer, the justification, the brief and the grouping by organisation.
+def is_review(r):
+    return any(c != 'had_test_all_before' for c in (r.get("check_reasons") or []))
+
+
 def classify(cid, access, plans=None):
     a = access.get(cid, NO_ACCESS)
     level, feature_level = a["level"], a["feature_level"]
