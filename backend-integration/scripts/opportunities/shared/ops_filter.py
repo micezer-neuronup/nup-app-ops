@@ -171,12 +171,44 @@ def load_center_access(cursor, feature='test_all'):
             if LEVEL_RANK[level] > LEVEL_RANK[a["feature_level"]]:
                 a["feature_level"] = level
 
+    inherit_parent_access(cursor, access)
+
     by_level = {}
     for a in access.values():
         by_level[a["level"]] = by_level.get(a["level"], 0) + 1
     has_now = sum(1 for a in access.values() if a["feature_level"] in FEATURE_NOW_LEVELS)
     log(f"Acceso por centro: {by_level}" + (f" | Con {'/'.join(sorted(wanted))} ahora: {has_now}" if wanted else ""))
     return access
+
+
+# ── Centres of an organisation (parent_id of the Amplitude profile, analytics.center_profile) work under the parent's
+# ── subscription: in prod (03/12/2026) 27 centres of one organisation went to Revisar of Sesiones with their own outdated
+# ── manual subscriptions, and 41 centres with a parent had no invoices of their own. A centre takes the parent's level
+# ── (and feature level) when it is better than its own; without paid subscriptions of its own it also takes the parent's
+# ── subscriptions, so its plan is the parent's. via_parent keeps the parent id.
+def inherit_parent_access(cursor, access):
+    cursor.execute("""
+        SELECT center_id, parent_id FROM analytics.center_profile
+        WHERE parent_id IS NOT NULL AND parent_id <> center_id
+    """)
+    inherited = 0
+    for cid, parent in cursor.fetchall():
+        p = access.get(str(parent))
+        if not p:
+            continue
+        a = access.setdefault(str(cid), {"level": 'none', "feature_level": 'none', "had_feature": False, "subs": []})
+        changed = False
+        if LEVEL_RANK[p["level"]] > LEVEL_RANK[a["level"]]:
+            a["level"], changed = p["level"], True
+        if LEVEL_RANK[p["feature_level"]] > LEVEL_RANK[a["feature_level"]]:
+            a["feature_level"], changed = p["feature_level"], True
+        a["had_feature"] = a["had_feature"] or p["had_feature"]
+        if changed:
+            if not any(s["level"] in ('verified', 'cancelling', 'unverified') for s in a["subs"]):
+                a["subs"] = list(p["subs"])
+            a["via_parent"] = str(parent)
+            inherited += 1
+    log(f"Centros con el acceso de su organización (parent_id): {inherited}")
 
 
 # ── Centers that have the feature today on a subscription we trust (the daily job marks them 'converted').

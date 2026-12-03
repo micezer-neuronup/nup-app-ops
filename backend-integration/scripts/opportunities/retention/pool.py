@@ -193,6 +193,7 @@ def renewal_of(r):
 # ──   or weak usage. High priority: renewal in RENEWAL_URGENT_DAYS or less (or overdue), or high band with weak usage.
 # ──   Score: expected loss = probability x invoiced in 12 months, as a percentile of the renewal candidates (0-100).
 # ──   Without profile there is no probability: only weak usage brings it in, with the median probability for the score.
+# ──   Without invoices in 12 months, the median amount. Centres billed through their parent stay out (see build_pool).
 # ── adoption: see ADOPTION_*. High priority with a medium / high band (since 03/12/2026 a team alone no longer counts:
 # ──   286 of 480 were high). Score: 70% invoiced + 30% activities
 # ──   (percentiles of the adoption candidates).
@@ -222,7 +223,10 @@ def build_pool(centres, today=None):
                      and -RENEWAL_OVERDUE_DAYS <= r["days_to_renewal"] <= RENEWAL_AHEAD_DAYS)
         at_risk = (r["band"] == 'alto' or (r["band"] == 'medio' and employees >= MEDIUM_MIN_EMPLOYEES) or r["weak"])
         touched = r["activities"] + r["downloads"]
-        if in_window and at_risk:
+        # ── A centre of an organisation without invoices of its own is billed through its parent: the renewal is the parent's
+        # ──   (prod 03/12/2026: 41 renewals of this kind, the date from Amplitude, all of them low band with weak usage).
+        billed_by_parent = bool(r.get("parent_id")) and str(r["parent_id"]) != str(cid) and r["invoiced_12m"] == 0
+        if in_window and at_risk and not billed_by_parent:
             r["kind"], r["eligible"] = 'renewal', True
             urgent = r["days_to_renewal"] <= RENEWAL_URGENT_DAYS
             r["priority"] = 'alta' if urgent or (r["band"] == 'alto' and r["weak"]) else 'media'
@@ -241,8 +245,14 @@ def _score(scored):
     renewal = [r for r in scored.values() if r["kind"] == 'renewal']
     probs = sorted(r["risk"]["prob"] for r in renewal if r["risk"])
     median_prob = probs[len(probs) // 2] if probs else 0.0
+    # ── Without invoices in 12 months (multi-year plan, or no Zoho invoices) the amount is the median of the candidates:
+    # ──   with 0 they all tied at the bottom of the list.
+    amounts = sorted(r["invoiced_12m"] for r in renewal if r["invoiced_12m"] > 0)
+    median_amount = amounts[len(amounts) // 2] if amounts else 0.0
     for r in renewal:
-        r["expected_loss"] = round((r["risk"]["prob"] if r["risk"] else median_prob) * r["invoiced_12m"], 2)
+        r["invoiced_estimated"] = r["invoiced_12m"] <= 0
+        amount = median_amount if r["invoiced_estimated"] else r["invoiced_12m"]
+        r["expected_loss"] = round((r["risk"]["prob"] if r["risk"] else median_prob) * amount, 2)
     losses = sorted(r["expected_loss"] for r in renewal)
     for r in renewal:
         r["score"] = int(round(100 * percentile_of(r["expected_loss"], losses)))

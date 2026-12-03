@@ -147,6 +147,7 @@ def build_trigger_details(r):
         "invoiced_12m": r["invoiced_12m"],
         "last_invoice_date": iso(r.get("last_invoice_date")),
         "expected_loss": r.get("expected_loss"),
+        "invoiced_estimated": r.get("invoiced_estimated"),
         "live_subscription": r["live"],
         "days_since_login": r["days_since_login"],
         "weak_usage": r["weak"],

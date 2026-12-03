@@ -194,7 +194,7 @@ export const RETENTION_CONFIG: ModuleConfig = {
   ],
   shownKeys: [
     "risk_prob", "risk_band", "risk_factor1", "renewal_date", "days_to_renewal", "renewal_source", "invoiced_12m",
-    "billing_status", "pending_payment", "days_since_login", "active_days", "segment_source", "check_reasons",
+    "billing_status", "pending_payment", "days_since_login", "active_days", "segment_source", "check_reasons", "invoiced_estimated",
   ],
   help: [
     { term: "Prioridad", text: `Alta si renueva en ${T.renewalUrgent} días o menos (o ya venció) o si tiene riesgo alto y uso débil.` },
@@ -202,7 +202,7 @@ export const RETENTION_CONFIG: ModuleConfig = {
     { term: "Plan", text: "Plan del centro según sus features y productos (debajo del nombre). En Renovación, si está claro, el plan a ofrecer: un plan legacy tiene que pasar a uno nuevo al renovar, y a un plan nuevo que se le queda corto (equipo o uso) se le ofrece el que lo cubre." },
     { term: "Uso débil", text: `${T.weakNoLogin} días o más sin conectarse, o días con conexión del último mes a la mitad o menos que el anterior (caída del ${T.weakDropPct}%).` },
     { term: "Renueva", text: "Fin del plan pagado según las facturas de Zoho. Si el centro no tiene facturas de plan, la fecha de renovación de Amplitude." },
-    { term: "Score", text: "Pérdida esperada (riesgo x facturado en 12 meses) comparada con el resto." },
+    { term: "Score", text: "Pérdida esperada (riesgo x facturado en 12 meses) comparada con el resto. Sin facturas en 12 meses se usa el importe mediano. Los centros de una organización sin facturas propias no salen: los factura su organización." },
     { term: "Grupo de control", text: `Los centros de riesgo alto acabados en 0 o en 5 no salen hasta el ${T.controlUntil}: Producto mide con ellos si las acciones reducen las bajas.` },
     { term: "Fuera", text: "Stripe mensual (acciones automáticas de Marketing) y los trials." },
   ],
