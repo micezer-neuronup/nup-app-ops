@@ -211,6 +211,43 @@ def inherit_parent_access(cursor, access):
     log(f"Centros con el acceso de su organización (parent_id): {inherited}")
 
 
+# ── Revisar, one opportunity per organisation: when the parent is not verified either, all its centres went to Revisar
+# ── (prod 03/12/2026: 27 centres of organisation 36186, each with its own outdated manual subscription). The centres to
+# ── review of the same organisation (parent_id, or the parent itself) are grouped: the one with the highest score keeps
+# ── the opportunity with org_parent_id and org_centres (every centre of the group); the others stop being eligible (their
+# ── pending opportunities expire). is_review(r) says which rows are reviews in the module.
+def collapse_review_by_parent(cursor, scored, is_review):
+    cursor.execute("""
+        SELECT center_id, parent_id FROM analytics.center_profile
+        WHERE parent_id IS NOT NULL AND parent_id <> center_id
+    """)
+    parents = {str(c): str(p) for c, p in cursor.fetchall()}
+    groups = {}
+    for cid, r in scored.items():
+        if r["eligible"] and is_review(r):
+            groups.setdefault(parents.get(cid, cid), []).append(cid)
+    collapsed = 0
+    for parent, cids in groups.items():
+        if len(cids) < 2:
+            continue
+        cids.sort(key=lambda c: scored[c]["score"], reverse=True)
+        head = scored[cids[0]]
+        head["org_parent_id"], head["org_centres"] = parent, cids
+        for cid in cids[1:]:
+            scored[cid]["eligible"], scored[cid]["collapsed_into"] = False, cids[0]
+            collapsed += 1
+    if collapsed:
+        log(f"Revisar por organización: {collapsed} centros agrupados en {sum(1 for c in groups.values() if len(c) > 1)}")
+
+
+def org_note(r):
+    centres = r.get("org_centres")
+    if not centres:
+        return ""
+    return (f" Organización {r['org_parent_id']}: {len(centres)} centros en la misma situación "
+            f"({', '.join(centres[:10])}{'…' if len(centres) > 10 else ''}).")
+
+
 # ── Centers that have the feature today on a subscription we trust (the daily job marks them 'converted').
 def centers_with_feature_now(access):
     return {cid for cid, a in access.items() if a["feature_level"] in FEATURE_NOW_LEVELS}

@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 # ── The shared code lives in scripts/opportunities/shared: we add scripts/opportunities to the path to import it.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from shared.ops_filter import load_center_access
+from shared.ops_filter import load_center_access, collapse_review_by_parent, org_note
 from shared.scoring import fetch_usage, WINDOW_DAYS, COOLDOWN_DAYS
 from shared.ai_brief import brief_enabled, fetch_context, write_briefs
 from shared.plans import (load_center_plans, fetch_plan_usage, fetch_professionals, offer_for, plan_details, NO_PLAN)
@@ -116,12 +116,14 @@ def build_justification(r):
     action = f"Contactar para ofrecer {r['offer']}." if r["offer"] else ACTION[r['kind']]
     return (
         f"{r['track_reason']}. {r['total_sessions']} sesiones finalizadas en {WINDOW_DAYS} días "
-        f"({r['active_days']} días con sesiones). {action}"
+        f"({r['active_days']} días con sesiones). {action}{org_note(r)}"
     )
 
 
 def build_trigger_details(r):
     return {
+        "org_parent_id": r.get("org_parent_id"),
+        "org_centres": r.get("org_centres"),
         "total_sessions": r["total_sessions"],
         "active_days": r["active_days"],
         "avg_daily": r["avg_daily"],
@@ -187,6 +189,7 @@ def run_sessions_detection(dry_run=False, dry_run_brief=False, calibrate=False):
         extras = fetch_session_extras(cursor)
 
         scored = build_scored_pool(usage, extras, access)
+        collapse_review_by_parent(cursor, scored, lambda r: r["kind"] == 'access_review')
         attach_plans(cursor, scored, access)
         eligible = sorted(
             (cid for cid, r in scored.items() if r["eligible"]),
@@ -265,7 +268,8 @@ def run_sessions_detection(dry_run=False, dry_run_brief=False, calibrate=False):
                         updated_at = NOW()
                     WHERE id = %s
                 """, (r["total_sessions"] if r else 0, r["active_days"] if r else 0, r["avg_daily"] if r else 0, opp_id))
-                why = "ya no cumple ningún caso" if r else "sin sesiones en la ventana o solo acceso de prueba"
+                why = (f"agrupada en la del centro {r['collapsed_into']} (misma organización)" if r and r.get("collapsed_into")
+                       else "ya no cumple ningún caso" if r else "sin sesiones en la ventana o solo acceso de prueba")
                 log(f"Centro {cid}: oportunidad {opp_id} ({kind}) → 'expired' ({why})")
                 expired += 1
 

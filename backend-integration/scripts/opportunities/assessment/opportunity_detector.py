@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 # ── The shared code lives in scripts/opportunities/shared: we add scripts/opportunities to the path to import it.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from shared.ops_filter import load_center_access, FEATURE_NOW_LEVELS
+from shared.ops_filter import load_center_access, FEATURE_NOW_LEVELS, collapse_review_by_parent, org_note
 from shared.scoring import fetch_usage, WINDOW_DAYS, COOLDOWN_DAYS
 from shared.plans import (load_center_plans, fetch_plan_usage, fetch_professionals, offer_for, plan_details, NO_PLAN)
 from assessment.pool import build_scored_pool, thresholds, ASSESSMENT_FEATURES
@@ -124,12 +124,14 @@ def build_justification(r):
               else "Contactar para ofrecer Assessment.")
     return (
         f"{r['track_reason']}. {r['total_tests']} tests en {WINDOW_DAYS} días "
-        f"({r['active_days']} días activos, media {r['avg_daily']:.1f}). {action}"
+        f"({r['active_days']} días activos, media {r['avg_daily']:.1f}). {action}{org_note(r)}"
     )
 
 
 def build_trigger_details(r):
     return {
+        "org_parent_id": r.get("org_parent_id"),
+        "org_centres": r.get("org_centres"),
         "total_tests": r["total_tests"],
         "active_days": r["active_days"],
         "avg_daily": r["avg_daily"],
@@ -183,6 +185,7 @@ def run_assessment_detection(dry_run=False, dry_run_brief=False):
         plans = load_center_plans(cursor, access, usage.keys())
 
         scored = build_scored_pool(usage, access, plans)
+        collapse_review_by_parent(cursor, scored, lambda r: bool(r["check_reasons"]))
         plan_usage = fetch_plan_usage(cursor, scored.keys())
         professionals = fetch_professionals(cursor, scored.keys())
         for cid, r in scored.items():
@@ -276,7 +279,8 @@ def run_assessment_detection(dry_run=False, dry_run_brief=False):
                         updated_at = NOW()
                     WHERE id = %s
                 """, (r["total_tests"] if r else 0, r["active_days"] if r else 0, r["avg_daily"] if r else 0, opp_id))
-                why = ("ya no está en el top de centros con Assessment" if group == 'expansion'
+                why = (f"agrupada en la del centro {r['collapsed_into']} (misma organización)" if r and r.get("collapsed_into")
+                       else "ya no está en el top de centros con Assessment" if group == 'expansion'
                        else "por debajo del mínimo" if r and r["group"] == group
                        else "sin uso de tests en la ventana o solo acceso de prueba")
                 log(f"Centro {cid}: oportunidad {opp_id} ({kind}) → 'expired' ({why})")
