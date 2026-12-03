@@ -2,7 +2,7 @@ import type { CaseKey } from "./cases";
 
 // ---------- CÓMO PROCEDER: guía fija por caso ----------
 // La enseña el modal cuando la oportunidad no tiene brief de IA: en los casos que no lo llevan (Retención · Sin sesiones)
-// y en los que sí, mientras no se ha generado (el job hace como mucho 50 por ejecución). El texto es el mismo para todas
+// y en los que sí, mientras no se ha generado (el job hace como mucho 300 por ejecución, o el brief se descartó por no ser claro). El texto es el mismo para todas
 // las oportunidades del caso. Mismo formato que el brief (una frase y dos puntos) para que el modal, y la tarjeta de
 // HubSpot cuando se embeba, se lean igual.
 

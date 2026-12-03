@@ -566,3 +566,4 @@ Con esas salidas y la calibración se ajustan los umbrales.
 | 2026-12-03 | Brief de IA por caso: Revisar dice qué comprobar de la empresa y cómo plantearlo como cliente potencial (antes preguntaba por dificultades a centros que terminan el 96 % de las sesiones). En Assessment, "tuvo test_all antes" ya no cuenta como Revisar: recibe oferta |
 | 2026-12-03 | Brief de IA en Renovación en riesgo. En el modal, "Cómo proceder": guía fija por caso cuando no hay brief de IA (Sin sesiones, o brief aún sin generar), pensando en embeber el modal en HubSpot |
 | 2026-12-03 | Control de los briefs de IA: cifras que no están en los datos, términos internos, beneficios o preguntas por dificultades fuera de Adopción, descartan el brief y sale la guía genérica. El plan a ofrecer siempre aparece. Los briefs desfasados se borran |
+| 2026-12-03 | Tope de briefs de IA por ejecución de 50 a 300: solo como protección (unos 0,0002 $ por brief), así todo se genera en una ejecución |

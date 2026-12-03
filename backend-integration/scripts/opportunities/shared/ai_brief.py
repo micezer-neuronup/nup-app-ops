@@ -20,14 +20,15 @@ load_dotenv(dotenv_path=env_path)
 
 
 # ────── OpenRouter configuration ────────────────────────────────────────────────────────────────────────────────────────────────
-# ── AI_BRIEF_MAX_PER_RUN: cap of briefs generated per weekly run (the highest scores go first).
+# ── AI_BRIEF_MAX_PER_RUN: cap of briefs generated per weekly run (the highest scores go first). 300 since 03/12/2026:
+# ──   it is only a guard against a runaway run (a brief costs about 0.0002 $ with gpt-4o-mini, and no module reaches 300).
 # ── MAX_TEXT_CHARS: an answer longer than this per sentence is discarded (the prompt asks for ~25 words).
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 OPENROUTER_API_KEY = os.getenv('OPENROUTER_API_KEY')
 OPENROUTER_MODEL = "openai/gpt-4o-mini"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
-AI_BRIEF_MAX_PER_RUN = 50
+AI_BRIEF_MAX_PER_RUN = 300
 MAX_TEXT_CHARS = 260
 TREND_CHANGE = 0.10
 
