@@ -199,7 +199,7 @@ def parse_brief(content):
 # ──   No internal terms, and no banned words of the case (banned, e.g. "dificultad" in Revisar and Uso alto).
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 INTERNAL_TERMS = ("score", "percentil", "prioridad", "track", "test_all", "test_basic", "top ",
-                  "benefici", "optimiz", "potenci")  # benefits we can't back up
+                  "benefici", "optimiz", "potenciar")  # benefits we can't back up ("potencial" is fine: "cliente potencial")
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 
