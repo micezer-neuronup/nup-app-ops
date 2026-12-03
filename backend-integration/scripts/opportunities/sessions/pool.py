@@ -27,6 +27,7 @@ PREFIX = 'sessions'
 # ── REVIEW_MIN_PERCENTILE: access_review only for centers whose score is at or above this percentile of the verified
 # ──   customers (0.5 = they use sessions at least as much as the median customer). With only the floor, 76 centers
 # ──   went to review and the floor barely changed it: most of them use sessions a lot.
+# ──   0.7 since 03/12/2026: with 0.5 review was 63 of 114 (prod dry run); 0.7 gives 46.
 # ── To compare other values against the real data: sessions_detector.py --dry-run --calibrate.
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 MIN_SESSIONS = 30
@@ -35,7 +36,7 @@ TOP_PERCENTILE = 0.97
 HIGH_USE_MIN_COMPLETION = 0.5
 ADOPTION_MIN_STARTED = 40
 ADOPTION_MAX_RATIO = 0.15
-REVIEW_MIN_PERCENTILE = 0.5
+REVIEW_MIN_PERCENTILE = 0.7
 
 
 # ────── Extra usage ─────────────────────────────────────────────────────────────────────────────────────────────────────────────

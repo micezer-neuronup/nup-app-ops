@@ -162,7 +162,7 @@ DB_HOST=localhost ../venv/bin/python sessions/sessions_detector.py --dry-run    
 
 ### Oportunidades de Sesiones (`scripts/opportunities/sessions/`)
 - Todos los centros tienen sesiones: no hay feature que detectar. La métrica es `sessions_finished`; `sessions_assigned` no clasifica (muchos centros inician sin asignar).
-- Un `opportunity_kind` por centro, el primero que aplique: `access_review` (sin acceso verificado y con uso al menos en el percentil 50 de los clientes, a Revisar) > `adoption` (≥ 40 iniciadas y finalización ≤ 15 %) > `high_use` (clientes verificados en el top 3 % que terminan al menos el 50 % de las sesiones que inician, `HIGH_USE_MIN_COMPLETION`). Trials fuera. El tipo `churn` (caída frente al mes anterior) se quitó el 18/11/2026: el riesgo de baja es el módulo Retención.
+- Un `opportunity_kind` por centro, el primero que aplique: `access_review` (sin acceso verificado y con uso al menos en el percentil 70 de los clientes, a Revisar) > `adoption` (≥ 40 iniciadas y finalización ≤ 15 %) > `high_use` (clientes verificados en el top 3 % que terminan al menos el 50 % de las sesiones que inician, `HIGH_USE_MIN_COMPLETION`). Trials fuera. El tipo `churn` (caída frente al mes anterior) se quitó el 18/11/2026: el riesgo de baja es el módulo Retención.
 - Mínimo de uso propio del módulo: 30 sesiones finalizadas en ≥ 8 días (no el compartido de 10 en 3). Los umbrales están en `sessions/pool.py` y se repiten en los textos de `dashboard/.../sessions/config.ts` (constante `T`): si cambian, cambiar los dos.
 - `sessions_detector.py --dry-run --calibrate` imprime cuántos centros saldrían en cada pestaña con otros valores de cada umbral, para ajustarlos con los datos reales.
 - El tipo de una oportunidad abierta puede cambiar de una semana a otra; el job la refresca con el nuevo tipo.
@@ -176,7 +176,7 @@ DB_HOST=localhost ../venv/bin/python sessions/sessions_detector.py --dry-run    
 - **Grupo de control de Producto**: los centros de banda alta acabados en 0 o 5 no salen hasta `CONTROL_UNTIL` (15/02/2027).
 - Un `opportunity_kind` por centro (`retention/pool.py`):
   - `renewal` (Renovación en riesgo): el plan pagado termina en los próximos 90 días o terminó hace 30 o menos (`paid_until_platform`; si no hay, la fecha de Amplitude) y riesgo alto, medio con 2+ profesionales o uso débil (30 días sin conectarse, o días con conexión del último mes a la mitad o menos). Alta si renueva en 30 días o menos o si es riesgo alto con uso débil. Score = percentil de la pérdida esperada (probabilidad × `net_invoiced_eur_12m`).
-  - `adoption` (Adopción de sesiones): en 60 días, 8+ días con conexión, 30+ actividades iniciadas o descargadas y 5 o menos sesiones iniciadas. Score = 70 % facturado + 30 % actividad.
+  - `adoption` (Adopción de sesiones): en 60 días, 8+ días con conexión, 30+ actividades iniciadas o descargadas y 5 o menos sesiones iniciadas. Alta si el riesgo es medio o alto. Score = 70 % facturado + 30 % actividad.
 - Segmento: `centers.segment` o, si falta, las reglas aproximadas de Producto (`parent_id` con 15+ centros activos, tipo, vía).
 - Columnas `*_tests_60d`: actividades iniciadas (total), días con conexión y actividades por día activo. Todo lo demás va en `trigger_details`.
 - Umbrales en `retention/pool.py`, repetidos en `dashboard/.../retention/config.ts` (constante `T`). `retention_detector.py --dry-run --calibrate` para ajustarlos. `INTERNAL_CENTERS` (centros internos) está vacío: falta la lista de Producto.

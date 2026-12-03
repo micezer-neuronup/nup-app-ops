@@ -9,7 +9,7 @@ import { REVIEWED_TAB, type ModuleConfig } from "../shared/moduleConfig";
 
 // Umbrales que salen en los textos de ayuda: tienen que coincidir con sessions/pool.py
 // (TOP_PERCENTILE, HIGH_USE_MIN_COMPLETION, ADOPTION_MIN_STARTED, ADOPTION_MAX_RATIO, REVIEW_MIN_PERCENTILE)
-export const T = { topPct: 3, highUseMinCompletionPct: 50, adoptionMinStarted: 40, adoptionMaxPct: 15, reviewMinPercentile: 50 };
+export const T = { topPct: 3, highUseMinCompletionPct: 50, adoptionMinStarted: 40, adoptionMaxPct: 15, reviewMinPercentile: 70 };
 
 const pendingOf =(kind: string) => (o: { status: string; opportunity_kind?: string }) =>
   o.status === "pending" && o.opportunity_kind === kind;

@@ -39,6 +39,7 @@ Las decisiones de negocio vienen de Michael y de Producto. Las de diseño las pr
 | 2026-10-29 | `fullBackfillManual.js` deduce el estado con `canceledAt` y `currentPeriodEnd`, sabiendo que también pueden estar desactualizados | Michael | Conversación |
 | 2026-10-29 | Sesiones va en su propia carpeta (`scripts/opportunities/sessions/`), reutilizando lo común de `shared/`. El backfill de eventos se hace en producción con fechas fijas en el código y 90 días | Michael | Conversación |
 | 2026-11-03 | Umbrales de Sesiones más estrictos, elegidos con `--calibrate`, porque las detecciones eran demasiadas. En Revisar solo entran los centros con uso al menos en la mediana de los clientes | Michael | Calibración en producción |
+| 2026-12-03 | Revisar de Sesiones exige uso al menos en el percentil 70 de los clientes (63 de 114 oportunidades eran de Revisar). En Adopción de Retención, Alta solo con riesgo medio o alto: con equipo también, 286 de 480 eran Alta | Michael | Dry run de producción |
 | 2026-11-06 | Cambio de plan: antes de seguir con oportunidades, se arregla y se separa la base de datos | Michael, tras hablar con Producto | Conversación |
 | 2026-11-07 | `is_forever` lo calcula Postgres (columna generada) | Michael | Conversación |
 | 2026-11-07 | Los datos de dinero no salen de Stripe, porque Zoho añade cosas a la factura. Se dejan para cuando esté Zoho | Michael | Conversación |
@@ -333,7 +334,7 @@ El enfriamiento es de 90 días desde la última acción en el dashboard.
 - **Para qué:** todos los centros tienen sesiones, así que no hay feature que detectar. La métrica es `sessions_finished`.
 - **Mínimo propio:** 30 sesiones finalizadas en 8 días o más.
 - **Pestañas,** en orden de prioridad:
-  - Revisar (`access_review`): sin acceso verificado y con uso al menos en la mediana de los clientes.
+  - Revisar (`access_review`): sin acceso verificado y con uso al menos en el percentil 70 de los clientes (la mediana hasta el 03/12/2026).
   - Adopción: 40 o más iniciadas y finalización del 15 % o menos.
   - Uso alto: clientes verificados en el top 3 %.
 - **Calibración en producción (03/11):**
@@ -413,7 +414,7 @@ Stripe mensual queda fuera: casi la mitad se da de baja (45,6 %, hoja de Product
 | Pestaña | Entra si | Prioridad Alta si | Orden |
 | --- | --- | --- | --- |
 | Renovación en riesgo | El plan pagado termina en los próximos 90 días o terminó hace 30 o menos, y además tiene riesgo alto, riesgo medio con 2 o más profesionales, o uso débil | Renueva en 30 días o menos (o ya venció), o tiene riesgo alto y uso débil | Pérdida esperada (probabilidad por facturado en 12 meses), en percentil |
-| Adopción de sesiones | En 60 días: 8 o más días con conexión, 30 o más actividades iniciadas o descargadas, y 5 o menos sesiones iniciadas | 2 o más profesionales, o riesgo medio o alto | 70 % facturado y 30 % actividad |
+| Adopción de sesiones | En 60 días: 8 o más días con conexión, 30 o más actividades iniciadas o descargadas, y 5 o menos sesiones iniciadas | Riesgo medio o alto | 70 % facturado y 30 % actividad |
 
 - **Uso débil:** 30 días o más sin conectarse, o días con conexión del último mes a la mitad o menos que el anterior.
 - **Fecha de renovación:** `paid_until_platform` de las facturas o, si el centro no tiene facturas de plan, `subscription_current_period_end` de Amplitude.
@@ -558,3 +559,4 @@ Con esas salidas y la calibración se ajustan los umbrales.
 | 2026-12-02 | Plan del centro y oferta en las oportunidades (`shared/plans.py`, catálogo en `PRODUCTOS.md`): solo planes que se venden y solo si está claro; los legacy pasan siempre al plan nuevo. `test_basic` cuenta como Assessment. Revisar en Assessment si las features no coinciden con los productos. Uso alto de Sesiones exige terminar al menos el 50 % de las sesiones iniciadas |
 | 2026-12-02 | Dashboard por acción: Ampliar plan, Uso alto, Revisar, Adopción, Retención y Gestionadas, con una etiqueta por caso (producto y tipo). Las revisadas y asignadas de todos los productos van a Gestionadas |
 | 2026-12-02 | Home compacta (sin scroll; Gestionadas en la cabecera; se quita Actividad). En desarrollo el listado de oportunidades no llama a HubSpot: nombres desde `centers` |
+| 2026-12-03 | Comprobación de planes: solo cuentan los artículos vivos de Stripe (los quitados al cambiar de plan seguían contando: 16 diferencias falsas en producción, ahora 0). El perfil ignora eventos con fecha futura. Revisar de Sesiones desde el percentil 70; Adopción de Retención, Alta solo con riesgo medio o alto |

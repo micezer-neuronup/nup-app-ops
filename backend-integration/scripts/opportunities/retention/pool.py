@@ -193,7 +193,8 @@ def renewal_of(r):
 # ──   or weak usage. High priority: renewal in RENEWAL_URGENT_DAYS or less (or overdue), or high band with weak usage.
 # ──   Score: expected loss = probability x invoiced in 12 months, as a percentile of the renewal candidates (0-100).
 # ──   Without profile there is no probability: only weak usage brings it in, with the median probability for the score.
-# ── adoption: see ADOPTION_*. High priority with a team or a medium / high band. Score: 70% invoiced + 30% activities
+# ── adoption: see ADOPTION_*. High priority with a medium / high band (since 03/12/2026 a team alone no longer counts:
+# ──   286 of 480 were high). Score: 70% invoiced + 30% activities
 # ──   (percentiles of the adoption candidates).
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 def build_pool(centres, today=None):
@@ -228,7 +229,7 @@ def build_pool(centres, today=None):
         elif (r["active_days"] >= ADOPTION_MIN_DAYS and touched >= ADOPTION_MIN_ACTIVITIES
               and r["sessions_started"] <= ADOPTION_MAX_SESSIONS):
             r["kind"], r["eligible"] = 'adoption', True
-            r["priority"] = 'alta' if employees >= MEDIUM_MIN_EMPLOYEES or r["band"] in ('alto', 'medio') else 'media'
+            r["priority"] = 'alta' if r["band"] in ('alto', 'medio') else 'media'
         r["track_reason"] = track_reason(r)
         scored[cid] = r
 
