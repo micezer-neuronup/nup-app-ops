@@ -29,7 +29,7 @@ const TAB_HINT: Record<CaseKey, string> = {
   sessions_review: `Usan sesiones (al menos tanto como el ${SESSIONS_T.reviewMinPercentile}% de los clientes) con dudas sobre su suscripción: sin suscripción activa, cancelada con acceso o sin verificar.`,
   sessions_adoption: `Inician muchas sesiones (${SESSIONS_T.adoptionMinStarted} o más) pero terminan muy pocas (${SESSIONS_T.adoptionMaxPct}% o menos): ver si tienen alguna dificultad.`,
   retention_renewal: CASES.retention_renewal.hint,
-  retention_adoption: `Centros de pago que trabajan con actividades (${RETENTION_T.adoptionMinActivities}+ iniciadas o descargadas en 60 días, ${RETENTION_T.adoptionMinDays}+ días con conexión) pero casi no usan sesiones (${RETENTION_T.adoptionMaxSessions} o menos). Los que solo usan actividades se dan de baja más del doble: ofrecer formación en sesiones.`,
+  retention_adoption: `Centros de pago que trabajan con actividades (${RETENTION_T.adoptionMinActivities}+ iniciadas o descargadas en 60 días, ${RETENTION_T.adoptionMinDays}+ días con conexión) pero casi no usan sesiones (${RETENTION_T.adoptionMaxSessions} o menos). Ofrecer formación en sesiones.`,
 };
 
 // Una pestaña por caso, con la etiqueta corta (el producto) o la larga (producto y tipo)

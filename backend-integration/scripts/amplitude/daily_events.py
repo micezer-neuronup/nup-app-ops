@@ -210,6 +210,9 @@ def collect_center_profile(event, acc):
     event_time = event.get('event_time')
     if not isinstance(centers, dict) or not event_time:
         return
+    # ── Some devices send a wrong clock (seen: 2099). A future seen_at would block every later update of the centre.
+    if str(event_time)[:10] > (datetime.utcnow() + timedelta(days=1)).strftime("%Y-%m-%d"):
+        return
     for center_id, props in centers.items():
         center_id = str(center_id)
         if not center_id.isdigit() or not isinstance(props, dict):

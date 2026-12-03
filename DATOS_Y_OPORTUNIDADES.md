@@ -354,6 +354,7 @@ El enfriamiento es de 90 días desde la última acción en el dashboard.
 **De dónde sale la idea (reunión con Producto, 18/11).**
 
 - Los centros que solo usan actividades se dan de baja más del doble.
+  - Nuestra medición (auditoría de prod del 02/12/2026, 3.881 renovaciones entre el 30/12/2025 y el 03/10/2026, según facturas) no lo confirma: no renuevan el 11,8 % de los que solo usan actividades frente al 9,5 % de los que usan sesiones. Lo que sí separa es el uso: sin uso, 30,5 %; poco uso, 24,3 %.
 - El objetivo es que usen sesiones, porque crean adherencia.
 - Hay que centrarse en los ciclos de renovación: "los que pagan y no se conectan se van al renovar".
 - Jorge pasó la hoja "Score de riesgo de baja V1". Incluye:

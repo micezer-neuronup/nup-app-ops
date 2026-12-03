@@ -220,7 +220,9 @@ def compare_features(products, actual):
 
 
 # ────── Loaders ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-# ── fetch_products: Stripe products of the given subscriptions (subscription_id = sub_…).
+# ── fetch_products: Stripe products of the given subscriptions (subscription_id = sub_…). Items removed from the subscription
+# ──   stay in subscription_items as 'canceled' (an upgrade leaves the old plan there): only the live ones count, unless all
+# ──   are canceled (the whole subscription ended).
 # ── fetch_invoice_catalogue: catalogue of the NeuronUP plan of the last valid invoice of each center (same exclusions as
 # ──   billing.center_billing: void, cancelled, draft and deleted invoices out).
 # ── fetch_plan_usage: tests finished and activities started in the window, to know what the center uses.
@@ -230,13 +232,15 @@ def fetch_products(cursor, subscription_ids):
     if not subscription_ids:
         return {}
     cursor.execute("""
-        SELECT subscription_id, product_name FROM core.subscription_items
+        SELECT subscription_id, product_name, status IS DISTINCT FROM 'canceled' FROM core.subscription_items
         WHERE subscription_id = ANY(%s) AND product_name IS NOT NULL
     """, (list(subscription_ids),))
-    products = {}
-    for sid, name in cursor.fetchall():
-        products.setdefault(sid, set()).add(name)
-    return products
+    live, every = {}, {}
+    for sid, name, is_live in cursor.fetchall():
+        every.setdefault(sid, set()).add(name)
+        if is_live:
+            live.setdefault(sid, set()).add(name)
+    return {sid: live.get(sid) or names for sid, names in every.items()}
 
 
 def fetch_invoice_catalogue(cursor, center_ids):
