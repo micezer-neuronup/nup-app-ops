@@ -4,8 +4,8 @@
 # ── The OpenRouter call and the checks live in shared/ai_brief.py. Only our own data: risk profile, renewal, billing
 # ── status and usage (no contact data, no name).
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-from shared.ai_brief import call_brief, context_lines
 from shared.scoring import WINDOW_DAYS
+from shared.ai_brief import call_brief
 
 
 # ────── Signature ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -30,40 +30,49 @@ Preparas un briefing breve para la persona que va a llamar a un centro de pago a
 
 Reglas:
 - Usa SOLO los datos que te dan. No inventes hechos, cifras ni motivos.
-- "summary": 1 frase con cuándo renueva y por qué hay riesgo (factor de riesgo o caída de uso), con una cifra concreta.
+- "summary": 1 frase natural con cuándo renueva (la fecha tal cual) y el "Motivo del riesgo" en minúscula.
+- El riesgo viene SOLO del "Motivo del riesgo". No lo atribuyas a ningún dato de uso ("debido a 1 usuario activo" está mal).
 - "points": exactamente 2, en este orden:
-  1. Qué tratar en la llamada: se apoya en el uso o en el factor de riesgo (cita un dato) y dice qué preguntar.
+  1. Sigue el "Enfoque de la llamada" y empieza por una cifra concreta del "Uso". Ejemplos de forma:
+     "Iniciaron 820 actividades en 60 días: preguntar qué es lo que más usan y qué les falta."
+     "Se conectaron 2 días el último mes frente a 7 el anterior: preguntar qué ha cambiado en el equipo."
   2. La renovación: si hay "Plan a ofrecer", proponerlo al renovar (si su plan es legacy, al renovar tiene que pasar a uno
      nuevo); si no lo hay, confirmar que renueva y si su plan sigue encajando con el equipo.
-- Solo si aparece el dato "Tiene un pago pendiente", o si la renovación está "vencida", el primer punto empieza por aclararlo.
-  Si no aparecen, no hables de pagos ni de vencimientos.
+- No hables de pagos ni de vencimientos salvo que el "Enfoque de la llamada" lo diga.
 - No hables de precios ni de descuentos. No atribuyas beneficios a ningún plan.
 - Los factores de riesgo son rasgos del perfil (país, tamaño, antigüedad…): no se los digas al centro como un problema.
-- Un dato a 0 puede ser relevante, pero no lo presentes como un fallo del centro.
+- Un dato a 0 no es un problema: muchos centros no usan sesiones o informes. No preguntes por algo que no aparece en el "Uso".
 - No uses términos internos: score, percentil, prioridad, banda, probabilidad, modelo.
+- Cada punto es una indicación para quien llama ("Preguntar…", "Proponer…"), no una pregunta dirigida al centro.
 - Tono sugerente y profesional, en español, sin saludos. Cada frase con menos de 25 palabras.
 - Responde SOLO con JSON: {"summary": "...", "points": ["...", "..."]}"""
 
 
+# ── Only what the call needs. Left out on purpose (prod dry run 03/12/2026): tests (a Rehab plan has none, the model
+# ──   asked about "difficulties with tests"), active users per day (1 in a centre of 1 professional read as "low use")
+# ──   and days since the last login when usage is not weak (6 days read as a problem). The risk reason is given already
+# ──   written, so the model doesn't make one up from the usage.
 def _renewal_text(r):
     d = r["days_to_renewal"]
-    when = f"en {d} días" if d > 0 else ("hoy" if d == 0 else f"vencida hace {-d} días")
-    return f"{r['renewal_date']} ({when})"
+    date = r["renewal_date"].strftime("%d/%m/%Y")
+    return f"{date} (en {d} días)" if d > 0 else (f"{date} (hoy)" if d == 0 else f"{date} (vencida hace {-d} días)")
 
 
-def build_prompt(r, ctx):
+def _risk_reason(r):
     risk = r["risk"] or {}
+    parts = [f for f in (risk.get("factor1"), risk.get("factor2")) if f and f != "Sin factores de riesgo"]
+    if r["weak"]:
+        parts.append(r["weak_reason"])
+    return "; ".join(parts) or "uso débil"
+
+
+def build_prompt(r, ctx=None):
     plan = r.get("plan") or {}
     lines = [
         "DATOS DEL CENTRO:",
         f"- Renovación del plan: {_renewal_text(r)}",
-        f"- Riesgo de no renovar: {'alto' if r['band'] == 'alto' else 'medio' if r['band'] == 'medio' else 'bajo o sin datos de perfil'}",
+        f"- Motivo del riesgo: {_risk_reason(r)}",
     ]
-    factors = [f for f in (risk.get("factor1"), risk.get("factor2")) if f and f != "Sin factores de riesgo"]
-    if factors:
-        lines.append(f"- Rasgos del perfil que suben el riesgo: {'; '.join(factors)}")
-    if risk.get("months") is not None:
-        lines.append(f"- Meses como cliente: {risk['months']}")
     if r.get("employees"):
         lines.append(f"- Profesionales: {r['employees']}")
     lines.append(f"- Plan actual: {plan.get('label', 'sin identificar')}"
@@ -72,17 +81,23 @@ def build_prompt(r, ctx):
         lines.append(f"- Plan a ofrecer: {r['offer']}")
     if r.get("pending_payment"):
         lines.append("- Tiene un pago pendiente")
-    if r["weak"]:
-        lines.append(f"- Uso débil: {r['weak_reason']}")
-    if r.get("days_since_login") is not None:
-        lines.append(f"- Días desde la última conexión: {r['days_since_login']}")
-    lines += [
-        f"- Días con conexión: {r['days_recent']} en el último mes frente a {r['days_previous']} el anterior",
-        f"- En {WINDOW_DAYS} días: {r['activities']} actividades iniciadas, {r['downloads']} descargas, "
-        f"{r['sessions_started']} sesiones iniciadas y {r['sessions_finished']} finalizadas, {r['reports']} informes",
-    ]
-    lines += context_lines(ctx, skip=("sessions_started", "sessions_finished", "activities_started", "reports_created",
-                                      "sessions_assigned"))
+    usage = [f"{r['days_recent']} días con conexión en el último mes frente a {r['days_previous']} el anterior"]
+    if r["weak"] and r.get("days_since_login") is not None:
+        usage.append(f"{r['days_since_login']} días desde la última conexión")
+    for value, text in ((r["activities"], "actividades iniciadas"), (r["downloads"], "materiales descargados"),
+                        (r["sessions_started"], "sesiones iniciadas"), (r["reports"], "informes creados")):
+        if value:
+            usage.append(f"{value} {text}")
+    lines.append(f"- Uso ({'débil' if r['weak'] else 'estable'}) en {WINDOW_DAYS} días: " + ", ".join(usage))
+    first = []
+    if r["days_to_renewal"] < 0:
+        first.append(f"la renovación venció hace {-r['days_to_renewal']} días")
+    if r.get("pending_payment"):
+        first.append("tiene un pago pendiente")
+    lines.append("- Enfoque de la llamada: "
+                 + (f"primero aclarar que {' y '.join(first)}; después, " if first else "")
+                 + ("su uso ha bajado: preguntar qué ha cambiado (equipo, pacientes, forma de trabajar)." if r["weak"]
+                    else "su uso es estable: preguntar qué es lo que más usan y qué les falta. No preguntar qué ha cambiado ni por dificultades."))
     return "\n".join(lines)
 
 
