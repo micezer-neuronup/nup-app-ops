@@ -119,10 +119,20 @@ def manual_level(sub, today):
     return 'unverified'
 
 
-def stripe_level(state):
+# ── A short Stripe subscription (TRIAL_MAX_DAYS or less) that ended without the centre ever being invoiced was a trial
+# ──   (trial_canceled, or the trial ended and the first payment never went through): it counts as 'trial', not 'none'.
+# ──   Otherwise its usage (done during the trial) sent the centre to Revisar. Prod 03/12/2026: 10 of the 14 'sin
+# ──   suscripción activa' in Assessment, lasting 7 to 31 days. The length keeps old customers out of the rule when
+# ──   their invoices are older than the billing history.
+TRIAL_MAX_DAYS = 31
+
+
+def stripe_level(state, ended_trial=False):
     if state in STRIPE_VERIFIED_STATES:
         return 'verified'
-    return 'trial' if state == 'trial' else 'none'
+    if state == 'trial' or ended_trial:
+        return 'trial'
+    return 'none'
 
 
 # ────── Center access ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -144,31 +154,46 @@ def load_center_access(cursor, feature='test_all'):
     wanted = {feature} if isinstance(feature, str) else set(feature or ())
 
     cursor.execute("""
-        SELECT backend_subscription_id, current_state
+        SELECT backend_subscription_id, current_state,
+               current_state IN ('canceled', 'trial_canceled')
+               AND cancelation_date - start_date <= make_interval(days => %s) AS short_ended
         FROM subscriptions
         WHERE backend_subscription_id IS NOT NULL AND source <> 'backend'
-    """)
-    stripe_states = {}
-    for backend_sub_id, state in cursor.fetchall():
+    """, (TRIAL_MAX_DAYS,))
+    stripe_states, short_ended = {}, set()
+    for backend_sub_id, state, short in cursor.fetchall():
         try:
             stripe_states[int(backend_sub_id)] = state
+            if short:
+                short_ended.add(int(backend_sub_id))
         except (TypeError, ValueError):
             continue
+
+    # ── Centres with at least one valid invoice (same exclusions as billing.center_billing)
+    cursor.execute("""
+        SELECT DISTINCT nup_center_id FROM billing.invoices
+        WHERE hubspot_deleted_at IS NULL AND status NOT IN ('void', 'cancelled', 'draft') AND nup_center_id IS NOT NULL
+    """)
+    invoiced = {str(c) for (c,) in cursor.fetchall()}
 
     today = datetime.now().date()
     access = {}
     for sub_id, sub in ops_subs.items():
         if sub["center_id"] in (None, 'None'):
             continue
-        level = manual_level(sub, today) if sub["kind"] == 'manual' else stripe_level(stripe_states.get(sub_id))
+        level = (manual_level(sub, today) if sub["kind"] == 'manual'
+                 else stripe_level(stripe_states.get(sub_id),
+                                   sub_id in short_ended and sub["center_id"] not in invoiced))
         a = access.setdefault(sub["center_id"], {"level": 'none', "feature_level": 'none', "had_feature": False,
                                                  "subs": []})
         a["subs"].append({"level": level, "features": sub["features"], "stripe_id": sub["stripe_id"]})
         if LEVEL_RANK[level] > LEVEL_RANK[a["level"]]:
             a["level"] = level
+        # ── An ended trial keeps the centre out like a trial, but it never means it has the feature now (converted)
+        ended_trial = sub["kind"] != 'manual' and level == 'trial' and stripe_states.get(sub_id) != 'trial'
         if wanted & sub["features"]:
             a["had_feature"] = True
-            if LEVEL_RANK[level] > LEVEL_RANK[a["feature_level"]]:
+            if not ended_trial and LEVEL_RANK[level] > LEVEL_RANK[a["feature_level"]]:
                 a["feature_level"] = level
 
     inherit_parent_access(cursor, access)

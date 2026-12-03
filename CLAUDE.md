@@ -129,7 +129,7 @@ DB_HOST=localhost ../venv/bin/python sessions/sessions_detector.py --dry-run    
   - `load_center_access` asigna un nivel de acceso a cada centro: `verified`, `cancelling`, `unverified`, `trial` o `none`.
     - **Organizaciones**: un centro con `parent_id` (perfil de Amplitude) toma el nivel de su organización si es mejor que el suyo, y sus suscripciones si no tiene de pago (`inherit_parent_access`).
     - **Revisar, una por organización** (`collapse_review_by_parent`, Assessment y Sesiones): los centros a revisar de la misma organización se agrupan en la oportunidad del de mayor score (`org_parent_id`, `org_centres` en `trigger_details` y en la justificación); las de los demás expiran.
-    - **Stripe**: se usa el `current_state` de la tabla `subscriptions`, que es fiable.
+    - **Stripe**: se usa el `current_state` de la tabla `subscriptions`, que es fiable. Una suscripción de 31 días o menos terminada sin ninguna factura del centro (`trial_canceled`, o la prueba acabó y el primer pago no llegó) cuenta como `trial`.
     - **Manuales**: se usa el payload de la Ops API. El `status` de la Ops API solo indica el tipo de acceso (`active` o `trial`), nunca si está cancelada. El `current_state` de las suscripciones manuales se deduce de fechas que suelen estar desactualizadas, así que lo que cuenta son `canceledAt` y `currentPeriodEnd`.
   - **El uso es la prueba de acceso**: cualquier centro que supere el mínimo de tests en 60 días entra, tenga o no suscripción. El nivel de acceso solo decide qué hay que revisar. No se exige actividad reciente: los tests no se usan a diario.
   - **Grupos de `build_scored_pool`**:
