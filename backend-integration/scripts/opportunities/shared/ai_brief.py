@@ -6,6 +6,7 @@
 # ── prompt (assessment/brief.py, sessions/brief.py).
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 import os
+import re
 import json
 from datetime import datetime
 from pathlib import Path
@@ -155,6 +156,13 @@ Reglas:
 - Responde SOLO con JSON: {{"summary": "...", "points": ["...", "..."]}}"""
 
 
+def plan_lines(r):
+    plan, offer = r.get("plan") or {}, r.get("offer")
+    if not offer:
+        return []
+    return [f"- Plan actual: {plan.get('label', 'sin identificar')}", f"- Plan a ofrecer: {offer}"]
+
+
 def org_lines(r):
     centres = r.get("org_centres")
     if not centres:
@@ -184,7 +192,47 @@ def parse_brief(content):
     return {"summary": summary.strip(), "points": [p.strip() for p in points]}
 
 
-def call_brief(center_id, system_prompt, user_prompt):
+# ────── Check ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+# ── A brief that is not clearly right is not saved: the dashboard then shows the fixed guide of its case (guides.ts).
+# ──   Every figure in the brief has to be in the data we sent (no invented or copied-from-example numbers).
+# ──   No internal terms, and no banned words of the case (banned, e.g. "dificultad" in Revisar and Uso alto).
+# ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+INTERNAL_TERMS = ("score", "percentil", "prioridad", "track", "test_all", "test_basic", "top ",
+                  "benefici", "optimiz", "potenci")  # benefits we can't back up
+NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def _number_forms(token):
+    plain = token.replace(".", "").replace(",", "")
+    forms = {token, plain, token.replace(",", "."), token.replace(".", "").replace(",", ".")}
+    if plain.isdigit():
+        forms.add(str(int(plain)))  # "01/01/2027" and "1 de enero"
+    return forms
+
+
+def check_brief(brief, user_prompt, banned=()):
+    allowed = set()
+    for token in NUMBER.findall(user_prompt):
+        allowed |= _number_forms(token)
+    text = " ".join([brief["summary"], *brief["points"]])
+    for token in NUMBER.findall(text):
+        if not (_number_forms(token) & allowed):
+            raise ValueError(f"cifra que no está en los datos: {token}")
+    lower = text.lower()
+    for word in (*INTERNAL_TERMS, *banned):
+        if word in lower:
+            raise ValueError(f"término no permitido: {word.strip()}")
+    return brief
+
+
+# ── The model often leaves out the plan to offer (tests 03/12/2026): when it does, the second point is ours.
+def with_offer(brief, offer):
+    if brief and offer and offer.lower() not in " ".join([brief["summary"], *brief["points"]]).lower():
+        brief["points"][1] = f"Proponer {offer}: es el plan que corresponde a lo que usa y a su equipo."
+    return brief
+
+
+def call_brief(center_id, system_prompt, user_prompt, banned=()):
     headers = {
         "Authorization": f"Bearer {OPENROUTER_API_KEY}",
         "Content-Type": "application/json"
@@ -204,7 +252,7 @@ def call_brief(center_id, system_prompt, user_prompt):
         response = requests.post(OPENROUTER_URL, headers=headers, json=payload, timeout=30)
         response.raise_for_status()
         content = response.json()['choices'][0]['message']['content']
-        return parse_brief(content)
+        return check_brief(parse_brief(content), user_prompt, banned)
     except Exception as e:
         log(f"Brief IA no generado para centro {center_id}: {e}", "WARN")
         return None
@@ -228,10 +276,20 @@ def write_briefs(conn, cursor, pending_briefs, generate_brief, signature):
     skipped = len(pending_briefs) - len(to_generate)
     context = fetch_context(cursor, [cid for _, cid, _ in to_generate])
 
+    # ── A brief whose signature changed and is not regenerated now (cap, or rejected) no longer fits the case: it is cleared,
+    # ──   so the dashboard shows the fixed guide until the next run regenerates it (the signature stays, so it is retried).
+    def clear(opp_id):
+        cursor.execute("UPDATE commercial_opportunity SET ai_brief = NULL, ai_brief_at = NULL WHERE id = %s", (opp_id,))
+        conn.commit()
+
+    for opp_id, _, _ in pending_briefs[AI_BRIEF_MAX_PER_RUN:]:
+        clear(opp_id)
+
     generated = failed = 0
     for opp_id, cid, r in to_generate:
         brief = generate_brief(cid, r, context.get(cid))
         if not brief:
+            clear(opp_id)
             failed += 1
             continue
         cursor.execute("""
@@ -242,4 +300,4 @@ def write_briefs(conn, cursor, pending_briefs, generate_brief, signature):
         conn.commit()
         generated += 1
 
-    log(f"Briefs IA: generados {generated} | fallidos {failed} | omitidos por límite {skipped}")
+    log(f"Briefs IA: generados {generated} | descartados o fallidos {failed} (guía genérica) | omitidos por límite {skipped}")

@@ -5,7 +5,7 @@
 # ── Assigned sessions are left out of the prompt: many centers start sessions without assigning them, and with the number
 # ──   in front of it the model kept suggesting "assign more sessions" even when told not to (prod dry run, 03/11/2026).
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-from shared.ai_brief import call_brief, context_lines, trend_dir, TREND_TEXT, ACCESS_CHECK_TEXT, review_system_prompt, org_lines
+from shared.ai_brief import call_brief, context_lines, trend_dir, TREND_TEXT, ACCESS_CHECK_TEXT, review_system_prompt, org_lines, plan_lines, with_offer
 from shared.scoring import WINDOW_DAYS, TREND_DAYS
 
 PREFIX = 'sessions'
@@ -15,7 +15,7 @@ PREFIX = 'sessions'
 # ── signature = what has to change for the brief to be regenerated: kind, priority, trend direction and check reasons.
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 # ── PROMPT_VERSION goes first: changing the prompts regenerates every brief.
-PROMPT_VERSION = 'v2'
+PROMPT_VERSION = 'v3'
 
 
 def signature(r):
@@ -42,7 +42,8 @@ Preparas un briefing breve para la persona que va a contactar a un centro por su
 
 Reglas:
 - Usa SOLO los datos que te dan. No inventes hechos, cifras ni motivos.
-- No ofrezcas ningún producto ni plan concreto, y no atribuyas beneficios a nada: el objetivo es entender al centro.
+- Si hay "Plan a ofrecer", el segundo punto lo propone; si no, no ofrezcas ningún producto ni plan concreto.
+- No atribuyas beneficios a nada: el objetivo es entender al centro.
 - "summary": 1 frase que describa cómo usa el centro las sesiones, con al menos una cifra concreta.
 - "points": exactamente 2 enfoques para la conversación, ambos al servicio del "Objetivo". Cada uno se apoya en un
   dato concreto distinto (cítalo) y dice qué mencionar o preguntar al centro. Ejemplo de forma:
@@ -65,6 +66,7 @@ def build_prompt(r, ctx):
         *([KIND_GOAL[r['kind']]] if r['kind'] in KIND_GOAL else []),
         *[f"- A revisar: {ACCESS_CHECK_TEXT[c]}" for c in (r.get('check_reasons') or []) if c in ACCESS_CHECK_TEXT],
         *org_lines(r),
+        *plan_lines(r),
         f"- Sesiones finalizadas en {WINDOW_DAYS} días: {r['total_sessions']}, en {r['active_days']} días con sesiones "
         f"(media {r['avg_daily']:.1f} por día activo)",
         f"- Sesiones iniciadas en {WINDOW_DAYS} días: {r['sessions_started']}",
@@ -87,4 +89,6 @@ REVIEW_PROMPT = review_system_prompt("las sesiones")
 
 def generate_brief(center_id, r, ctx):
     system = REVIEW_PROMPT if r["kind"] == 'access_review' else SYSTEM_PROMPT
-    return call_brief(center_id, system, build_prompt(r, ctx))
+    # ── Only adoption is about difficulties: anywhere else the brief is discarded and the fixed guide shows instead
+    banned = () if r["kind"] == 'adoption' else ("dificultad",)
+    return with_offer(call_brief(center_id, system, build_prompt(r, ctx), banned), r.get("offer"))

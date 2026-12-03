@@ -5,7 +5,7 @@
 # ── status and usage (no contact data, no name).
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 from shared.scoring import WINDOW_DAYS
-from shared.ai_brief import call_brief
+from shared.ai_brief import call_brief, with_offer
 
 
 # ────── Signature ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -113,7 +113,9 @@ def _must_clarify(r):
 
 
 def generate_brief(center_id, r, ctx):
-    brief = call_brief(center_id, SYSTEM_PROMPT, build_prompt(r, ctx))
+    # ── The prompt has no test data: a brief that talks about tests or difficulties made it up
+    brief = call_brief(center_id, SYSTEM_PROMPT, build_prompt(r, ctx), ("dificultad", "test"))
+    brief = with_offer(brief, r.get("offer"))
     prefix = _must_clarify(r)
     if brief and prefix:
         point = brief["points"][0]

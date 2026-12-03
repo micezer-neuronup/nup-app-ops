@@ -1,7 +1,7 @@
 # ────── Assessment AI brief ─────────────────────────────────────────────────────────────────────────────────────────────────────
 # ── The Assessment prompt for the brief (the OpenRouter call and the checks live in shared/ai_brief.py).
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-from shared.ai_brief import call_brief, context_lines, trend_dir, TREND_TEXT, ACCESS_CHECK_TEXT, review_system_prompt, org_lines
+from shared.ai_brief import call_brief, context_lines, trend_dir, TREND_TEXT, ACCESS_CHECK_TEXT, review_system_prompt, org_lines, plan_lines, with_offer
 from assessment.pool import is_review
 from shared.scoring import WINDOW_DAYS, TREND_DAYS
 
@@ -10,7 +10,7 @@ from shared.scoring import WINDOW_DAYS, TREND_DAYS
 # ── signature = what has to change for the brief to be regenerated: kind, priority, trend direction and check reasons.
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 # ── PROMPT_VERSION goes first: changing the prompts regenerates every brief.
-PROMPT_VERSION = 'v2'
+PROMPT_VERSION = 'v3'
 
 
 def signature(r):
@@ -19,22 +19,21 @@ def signature(r):
 
 # ────── Prompt ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 TRACK_TEXT = {
-    "upgrade": "Nunca ha tenido test_all (Assessment). Es una oportunidad de upgrade.",
-    "review": "Tuvo test_all en una suscripción anterior, ya no lo tiene y sigue usando tests. Es una oportunidad de recuperación.",
-    "expansion": "Ya tiene test_all (Assessment) y está entre los centros que más lo usan. No se le ofrece nada concreto: "
-                 "el objetivo es entender sus necesidades.",
+    "upgrade": "Nunca ha tenido Assessment (los tests de evaluación) en su plan. Es una oportunidad de ampliar el plan.",
+    "review": "Tuvo Assessment en una suscripción anterior, ya no lo tiene y sigue usando tests. Es una oportunidad de recuperación.",
+    "expansion": "Ya tiene Assessment y está entre los centros que más lo usan. El objetivo es entender sus necesidades.",
 }
 
 # ── What the person has to check first, by check reason (see assessment/pool.py).
 CHECK_TEXT = {
     **ACCESS_CHECK_TEXT,
-    "test_all_unverified": "Tiene test_all en una suscripción que no está verificada.",
-    "had_test_all_before": "Tuvo test_all antes.",
+    "test_all_unverified": "Tiene Assessment en una suscripción que no está verificada.",
+    "had_test_all_before": "Tuvo Assessment antes.",
     "plan_mismatch": "Sus features no coinciden con los productos que paga en Stripe.",
 }
 
 SYSTEM_PROMPT = """Eres un asistente del equipo comercial y de Customer Success de NeuronUP, una plataforma de neurorrehabilitación para centros y profesionales.
-Preparas un briefing breve para la persona que va a contactar a un centro y ofrecerle Assessment (test_all).
+Preparas un briefing breve para la persona que va a contactar a un centro por su uso de los tests de evaluación (Assessment).
 
 Reglas:
 - Usa SOLO los datos que te dan. No inventes hechos, cifras ni motivos.
@@ -45,8 +44,9 @@ Reglas:
   "Hacen 5 tests por día activo: preguntar cómo gestionan hoy las evaluaciones."
   "El uso de tests cae a la mitad en el último mes: conviene preguntar si ha cambiado algo en el equipo."
 - No menciones la suscripción ni pidas verificarla.
-- Si el centro tuvo test_all antes, uno de los enfoques debe tratar esa recuperación.
-- Si ya tiene test_all, no ofrezcas Assessment: pregunta por sus necesidades.
+- Si el centro tuvo Assessment antes, uno de los enfoques debe tratar esa recuperación.
+- Si hay "Plan a ofrecer", el segundo punto lo propone. Si no lo hay y ya tiene Assessment, no ofrezcas nada: pregunta por sus necesidades.
+- No preguntes por dificultades: el centro usa los tests con normalidad.
 - Un dato a 0 puede ser relevante, pero no lo presentes como un problema del centro.
 - No uses términos internos: score, percentil, prioridad, "top X%", track.
 - Tono sugerente y profesional, en español, sin saludos. Cada frase con menos de 25 palabras.
@@ -60,8 +60,9 @@ def build_prompt(r, ctx):
         *[f"- A revisar: {CHECK_TEXT[c]}" for c in (r.get('check_reasons') or [])
           if c in CHECK_TEXT and (is_review(r) or c == 'had_test_all_before')],
         *org_lines(r),
-        ("- Uso de tests: de los que más usan tests entre los centros con test_all" if r["kind"] == "expansion"
-         else "- Uso de tests: de los que más usan tests entre los centros sin test_all" if r["priority"] == "alta"
+        *([] if is_review(r) else plan_lines(r)),
+        ("- Uso de tests: de los que más usan tests entre los centros con Assessment" if r["kind"] == "expansion"
+         else "- Uso de tests: de los que más usan tests entre los centros sin Assessment" if r["priority"] == "alta"
          else "- Uso de tests: constante"),
         f"- Tests completados en {WINDOW_DAYS} días: {r['total_tests']}, repartidos en {r['active_days']} días con tests "
         f"(media {r['avg_daily']:.1f} por día activo)",
@@ -77,4 +78,5 @@ REVIEW_PROMPT = review_system_prompt("los tests de Assessment")
 
 def generate_brief(center_id, r, ctx):
     system = REVIEW_PROMPT if is_review(r) else SYSTEM_PROMPT
-    return call_brief(center_id, system, build_prompt(r, ctx))
+    brief = call_brief(center_id, system, build_prompt(r, ctx), ("dificultad",))
+    return brief if is_review(r) else with_offer(brief, r.get("offer"))
