@@ -51,7 +51,6 @@ export function GeneralDashboard({ data }: { data?: any }) {
   const market = props.market_hubspot;
 
   const healthScore = props.health_score || "—";
-  const churnStatus = props.churn_risk || "—";
 
 
   // --- DATOS REALES DE ANALYTICS ---
@@ -118,7 +117,6 @@ const safeFeatures = Array.isArray(subscriptionData?.features)
           numEmployees={numEmployees}
           market={market}
           healthScore={healthScore}      
-          churnStatus={churnStatus}      
         />
         
         {/* Card 2: Suscripción */}

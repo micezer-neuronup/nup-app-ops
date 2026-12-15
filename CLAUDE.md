@@ -201,6 +201,11 @@ DB_HOST=localhost ../venv/bin/python sessions/sessions_detector.py --dry-run    
 - Umbrales en `retention/pool.py`, repetidos en `dashboard/.../retention/config.ts` (constante `T`). `retention_detector.py --dry-run --calibrate` para ajustarlos. `INTERNAL_CENTERS` (centros internos) está vacío: falta la lista de Producto.
 - Comprobación previa (solo lectura): `server/db/audits/2026-11_retention_checks.sql` (histórico de `daily_stats`, cobertura del perfil y si el uso antes de renovar predice la no renovación, según las facturas).
 
+### Health score
+- `daily_events.py` (`sync_hubspot_metrics`) envía cada día a la empresa de HubSpot `health_score` (0-100: días con login en 30 días y finalización de sesiones), `pending_feature` y `latest_requested_feature`. El dashboard general lo enseña en "Información del Centro".
+- `churn_risk` ya no se calcula ni se envía (15/12/2026): la auditoría `server/db/audits/2026-12_health_score_checks.sql` mostró que marcaba "bajo" a los centros que más se pierden (menos de 5 días con login). En HubSpot la propiedad conserva el último valor.
+- Rediseño en curso: `scripts/health_score/backtest.py` (solo lectura) compara con AUC fuera de muestra el `health_score` actual, un modelo de uso, el riesgo de perfil (`retention/risk_model.py`) y uso + perfil, por anual / mensual, sobre los periodos facturados en Zoho con resultado conocido (excluye los que pasaron a Stripe). Imprime los pesos y la calibración. Regresión logística en Python puro (sin numpy).
+
 ### Dashboard (`dashboard/`)
 - **Rutas**:
   - `app/[dashboard]/` → `GeneralDashboard`: solo admite `general`. Lee `objectId` y `objectTypeId` de la URL porque se embebe desde HubSpot.

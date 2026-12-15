@@ -49,8 +49,7 @@ async function resolveCompanyData(objectId, objectTypeId) {
   'currency__por_definir_',
   'all_subscription_days',
   'market_hubspot',
-  'health_score',
-  'churn_risk'
+  'health_score'
 ];
   if (objectTypeId === OBJECT_TYPES.COMPANY) {
     const url = `https://api.hubapi.com/crm/v3/objects/company/${objectId}?properties=${companyProperties.join(',')}`;

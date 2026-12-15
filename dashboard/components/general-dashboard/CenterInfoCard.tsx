@@ -20,7 +20,6 @@ import {
   Check,
   Globe,
   Activity,
-  AlertTriangle,
 } from "lucide-react";
 
 interface CenterInfoCardProps {
@@ -33,7 +32,6 @@ interface CenterInfoCardProps {
   numEmployees?: string | number;
   market?: string | number;
   healthScore?: number;
-  churnStatus?: "alto" | "medio" | "bajo" | string;
 }
 
 const specialtyLabels: Record<string, string> = {
@@ -108,55 +106,6 @@ const MetricRow = ({ icon: Icon, label, value, copyField, color }: any) => {
   );
 };
 
-// ✨ Nuevo componente para fila combinada (Health Score + Churn)
-const CombinedRow = ({ healthScore, churnStatus }: { healthScore: number; churnStatus: string }) => {
-  const getHealthColor = (score: number) => {
-    if (score >= 80) return "text-emerald-600";
-    if (score >= 50) return "text-amber-600";
-    return "text-rose-600";
-  };
-
-  const getChurnColor = (status: string) => {
-    const lower = status.toLowerCase();
-    if (lower === "bajo" || lower === "low") return "text-emerald-600";
-    if (lower === "medio" || lower === "medium") return "text-amber-600";
-    return "text-rose-600";
-  };
-
-  const formatChurnStatus = (status: string) => {
-    if (!status) return "—";
-    const map: Record<string, string> = {
-      alto: "Alto",
-      medio: "Medio",
-      bajo: "Bajo",
-      low: "Bajo",
-      medium: "Medio",
-      high: "Alto",
-    };
-    return map[status.toLowerCase()] || status;
-  };
-
-  return (
-    <div className="flex items-center justify-between py-2 border-b last:border-0 px-2 -mx-2 rounded-md transition-colors hover:bg-secondary/50">
-      <div className="flex items-center gap-2 min-w-0 flex-1">
-        <Activity className="h-4 w-4 text-muted-foreground shrink-0" />
-        <span className="text-sm font-medium text-muted-foreground shrink-0">Salud</span>
-      </div>
-      <div className="flex items-center gap-4 max-w-[65%] justify-end">
-        <span className={`text-sm font-semibold ${getHealthColor(healthScore)}`}>
-          {healthScore}%
-        </span>
-        <div className="flex items-center gap-2">
-          <AlertTriangle className="h-4 w-4 text-muted-foreground shrink-0" />
-          <span className={`text-sm font-semibold ${getChurnColor(churnStatus)}`}>
-            {formatChurnStatus(churnStatus)}
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-};
-
 export function CenterInfoCard({
   centerId,
   email,
@@ -167,7 +116,6 @@ export function CenterInfoCard({
   numEmployees,
   market,
   healthScore = 85,
-  churnStatus = "bajo",
 }: CenterInfoCardProps) {
   const formattedSpecialty = specialty && specialtyLabels[specialty] 
     ? specialtyLabels[specialty] 
@@ -179,27 +127,6 @@ export function CenterInfoCard({
     if (score >= 80) return "bg-emerald-100 text-emerald-800 border-emerald-200";
     if (score >= 50) return "bg-amber-100 text-amber-800 border-amber-200";
     return "bg-rose-100 text-rose-800 border-rose-200";
-  };
-
-  // Función para el color del badge de Churn
-  const getChurnBadgeColor = (status: string) => {
-    const lower = status.toLowerCase();
-    if (lower === "bajo" || lower === "low") return "bg-emerald-100 text-emerald-800 border-emerald-200";
-    if (lower === "medio" || lower === "medium") return "bg-amber-100 text-amber-800 border-amber-200";
-    return "bg-rose-100 text-rose-800 border-rose-200";
-  };
-
-  const formatChurnStatus = (status: string) => {
-    if (!status) return "—";
-    const map: Record<string, string> = {
-      alto: "Alto",
-      medio: "Medio",
-      bajo: "Bajo",
-      low: "Bajo",
-      medium: "Medio",
-      high: "Alto",
-    };
-    return map[status.toLowerCase()] || status;
   };
 
   return (
@@ -219,26 +146,15 @@ export function CenterInfoCard({
         <MetricRow icon={Briefcase} label="Empleados" value={numEmployees} />
         <MetricRow icon={Globe} label="Mercado" value={market} />
 
-        {/* ✨ NUEVA FILA COMPARTIDA: Health Score + Churn (Riesgo de Churn) */}
-{/* ✨ FILA COMPARTIDA: Health Score + Riesgo Churn (cada uno ocupa la mitad) */}
+        {/* ── Health Score (el riesgo de churn se quitó el 15/12/2026: su fórmula marcaba como riesgo bajo a los centros que más se pierden) */}
 <div className="flex items-center justify-between py-2 border-b last:border-0 px-2 -mx-2 rounded-md transition-colors hover:bg-secondary/50">
-  {/* MITAD IZQUIERDA: Health Score */}
-  <div className="flex items-center gap-2 w-1/2">
+  <div className="flex items-center gap-2">
     <Activity className="h-4 w-4 text-muted-foreground shrink-0" />
     <span className="text-sm font-medium text-muted-foreground shrink-0">Health Score</span>
-    <span className={`text-sm font-semibold px-2.5 py-0.5 rounded-full ${getHealthBadgeColor(healthScore)}`}>
-      {healthScore}%
-    </span>
   </div>
-
-  {/* MITAD DERECHA: Riesgo Churn */}
-  <div className="flex items-center gap-2 w-1/2 justify-end">
-    <AlertTriangle className="h-4 w-4 text-muted-foreground shrink-0" />
-    <span className="text-sm font-medium text-muted-foreground shrink-0">Riesgo Churn</span>
-    <span className={`text-sm font-semibold px-2.5 py-0.5 rounded-full ${getChurnBadgeColor(churnStatus)}`}>
-      {formatChurnStatus(churnStatus)}
-    </span>
-  </div>
+  <span className={`text-sm font-semibold px-2.5 py-0.5 rounded-full ${getHealthBadgeColor(healthScore)}`}>
+    {healthScore}%
+  </span>
         </div>
       </CardContent>
     </Card>

@@ -408,29 +408,8 @@ def sync_hubspot_metrics(cursor, end_str):
         # Puntuación final integrada
         health_score = round(freq_score + adopt_score)
 
-        # =========================================================
-        # 🔴 CÁLCULO DEL RIESGO DE CHURN (CON FILTRO DE HÁBITO)
-        # =========================================================
-        days_since_last_login = (ref_date - last_login).days if last_login else 999        
-
-        # Condición de hábito mínima: haber entrado al menos 5 días distintos en el mes
-        tiene_habito_real = active_days >= 5
-
-        # 1. Filtro de seguridad: Si no llega al hábito mínimo, es un caso "zombie" (Riesgo Bajo)
-        if not tiene_habito_real:
-            churn_risk = "bajo"
-
-        # 2. Riesgo Alto: Tiene hábito, pero lleva >= 14 días sin entrar O su salud es crítica (< 30)
-        elif days_since_last_login >= 14 or health_score < 30:
-            churn_risk = "alto" 
-            
-        # 3. Riesgo Medio: Tiene hábito, pero su salud flojea (< 40) O sufre frustración activa
-        elif health_score < 40 or (sum_started > 5 and sum_finished == 0):
-            churn_risk = "medio"
-            
-        # 4. Riesgo Bajo: Centros con buen hábito y buena salud
-        else:
-            churn_risk = "bajo"
+        # ── churn_risk removed on 2026-12-15: the 2026-12 audit (server/db/audits/2026-12_health_score_checks.sql)
+        # ── showed it labelled "bajo" the centres that churn most (< 5 login days). No longer computed or sent.
 
         # =========================================================
         # 🔵 ASIGNACIÓN DE FEATURES (HISTÓRICO VS NUEVA)
@@ -446,7 +425,6 @@ def sync_hubspot_metrics(cursor, end_str):
         payload = {
             "properties": {
                 "health_score": str(health_score),
-                "churn_risk": churn_risk,
                 "pending_feature": str(has_pending).lower(),
                 "latest_requested_feature": latest_feature
             }
