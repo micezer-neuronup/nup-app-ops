@@ -3,6 +3,7 @@ const { log } = require("../utils/logger");
 
 
 const { getCompanyDataWithCache,getCompanyDataByNupCenterId  } = require('../services/hubspotServices');
+const { caseOf, CASE_LABEL } = require('../services/hubspotEmbed');
 
 
 async function getAnalyticsByCenterId(centerId) {
@@ -50,40 +51,11 @@ async function getAnalyticsByCenterId(centerId) {
     );
 
     // ✅ Nueva consulta para oportunidades comerciales
-    const opportunitiesResult = await pool.query(
-  `SELECT 
-     o.id, 
-     o.type, 
-     o.product, 
-     o.trigger_source, 
-     o.trigger_details, 
-     o.ai_justification, 
-     o.status, 
-     o.created_at, 
-     o.updated_at,
-     o.reported_at,
-     o.total_tests_60d,
-     o.active_days_60d,
-     o.avg_daily_60d,
-     o.score,
-     COALESCE(
-       (SELECT json_agg(
-          json_build_object(
-            'detected_at', d.detected_at,
-            'total_tests_day', d.total_tests_day
-          ) ORDER BY d.detected_at DESC
-        )
-        FROM opportunity_detections d
-        WHERE d.opportunity_id = o.id
-       ), '[]'::json
-     ) AS detections
-   FROM commercial_opportunity o
-   WHERE o.center_id = $1
-   ORDER BY o.created_at DESC`,
-  [String(centerId)]
-);
+    // ── Same shape as the opportunities board (getAllOpportunities: case, brief, plan…) so the general dashboard can open
+    // ──   the same modal. Expired ones are left out: they no longer apply.
+    const opportunities = await getAllOpportunities({ centerId });
 
-    if (dailyResult.rows.length === 0 && featuresResult.rows.length === 0 && opportunitiesResult.rows.length === 0) {
+    if (dailyResult.rows.length === 0 && featuresResult.rows.length === 0 && opportunities.length === 0) {
       log("WARN", "ANALYTICS", "No data found for center", { centerId });
       return null; 
     }
@@ -94,7 +66,7 @@ async function getAnalyticsByCenterId(centerId) {
       totals: totalsResult.rows[0],
       daily: dailyResult.rows,
       feature_requests: featuresResult.rows,
-      opportunities: opportunitiesResult.rows  // Nueva clave
+      opportunities  // Nueva clave
     };
   } catch (error) {
     log("ERROR", "ANALYTICS", "Error fetching analytics", { error: error.message });
@@ -141,7 +113,7 @@ async function updateOpportunityStatus(id, status) {
 
 
 async function getAllOpportunities(filters = {}) {
-  const { status, search, product } = filters;
+  const { status, search, product, id, centerId } = filters;
   
   try {
     let query = `
@@ -167,6 +139,16 @@ async function getAllOpportunities(filters = {}) {
         o.upsell_object,
         o.upsell_owner_id,
         o.upsell_owner_name,
+        -- ── Handed to CS as a HubSpot task (services/opportunityAssignment.js): owner, task, outcome and activity
+        (SELECT json_build_object(
+           'track', a.track, 'owner_name', a.owner_name, 'created_at', a.created_at,
+           'task_status', a.task_status, 'task_completed_at', a.task_completed_at,
+           'outcome', a.outcome, 'outcome_at', a.outcome_at,
+           'calls', a.calls, 'emails', a.emails, 'meetings', a.meetings, 'notes', a.notes,
+           'activity_at', a.activity_at, 'last_activity_at', a.last_activity_at,
+           'lead', a.hubspot_lead_id IS NOT NULL AND a.lead_status IS DISTINCT FROM 'archived' AND a.lead_status IS DISTINCT FROM 'deleted',
+           'closed_at', a.closed_at, 'close_reason', a.close_reason)
+           FROM opportunities.assignments a WHERE a.opportunity_id = o.id) AS assignment,
         COALESCE(
           (SELECT json_agg(
              json_build_object(
@@ -196,6 +178,19 @@ async function getAllOpportunities(filters = {}) {
     if (product) {
       query += ` AND o.product = ANY($${paramIndex})`;
       params.push(String(product).split(',').map((p) => p.trim()).filter(Boolean));
+      paramIndex++;
+    }
+
+    // One opportunity (modal embedded in HubSpot, /opp/[id]) or the ones of one centre (HubSpot card)
+    if (id) {
+      query += ` AND o.id = $${paramIndex}`;
+      params.push(Number(id));
+      paramIndex++;
+    }
+
+    if (centerId) {
+      query += ` AND o.center_id::text = $${paramIndex}`;
+      params.push(String(centerId));
       paramIndex++;
     }
 
@@ -332,25 +327,16 @@ async function getOpportunityUsage(opportunityId) {
   }
 }
 
-// ── The AI brief ({summary, points}) as plain text for the HubSpot property: the summary and one "• " line per point.
-function formatBrief(brief) {
-  if (!brief || typeof brief.summary !== 'string') return null;
-  const points = Array.isArray(brief.points) ? brief.points.map((p) => `• ${p}`) : [];
-  return [brief.summary, ...points].join('\n');
-}
-
 async function assignUpsellOpportunity(opportunityId, { upsellObject, upsellOwnerId, upsellOwnerName }) {
-  // 1. Obtener center_id, ai_brief y ai_justification de la oportunidad
+  // 1. Obtener center_id y el caso (producto, tipo) de la oportunidad
   const result = await pool.query(
-    `SELECT center_id, ai_justification, ai_brief FROM commercial_opportunity WHERE id = $1`,
+    `SELECT center_id, product, opportunity_kind, trigger_details FROM commercial_opportunity WHERE id = $1`,
     [opportunityId]
   );
   if (result.rows.length === 0) {
     throw new Error('Opportunity not found');
   }
   const centerId = result.rows[0].center_id;
-  // El brief de IA si existe; si no, la plantilla de ai_justification
-  const aiJustification = formatBrief(result.rows[0].ai_brief) || result.rows[0].ai_justification || '';
 
   // 2. Obtener companyId de HubSpot
   const companyData = await getCompanyDataByNupCenterId(centerId);
@@ -359,12 +345,17 @@ async function assignUpsellOpportunity(opportunityId, { upsellObject, upsellOwne
   }
   const companyId = companyData.id;
 
-  // 3. PATCH a la compañía en HubSpot con las tres propiedades
+  // 3. PATCH a la compañía en HubSpot con las propiedades "Oportunidad CS"
+  // ── The same ones the automatic assignment writes (services/opportunityAssignment.js), so manual and automatic assignments show in
+  // ── the same company view. Without owner (unassigned) they are emptied. The old upsell_opportunity_* / upsell_ai_justification
+  // ── are no longer sent (15/12/2026): the brief is not sent to HubSpot any more.
+  const today = new Date();
   const patchPayload = {
     properties: {
-      upsell_opportunity_object: upsellObject || '',
-      upsell_opportunity_owner: upsellOwnerId || '',
-      upsell_ai_justification: aiJustification
+      cs_opportunity_owner: upsellOwnerId || '',
+      cs_opportunity_case: upsellOwnerId ? (CASE_LABEL[caseOf(result.rows[0])] || result.rows[0].product || '') : '',
+      cs_opportunity_status: upsellOwnerId ? 'pending' : '',
+      cs_opportunity_date: upsellOwnerId ? String(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())) : '',
     }
   };
 

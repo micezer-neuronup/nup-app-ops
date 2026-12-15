@@ -99,9 +99,11 @@ async function getSubscriptionByCenterId(centerId) {
       ...allSubs.filter(s => s.subscription_id !== activeSub.subscription_id)
     ];
 
+    // ── Items removed from the subscription stay as 'canceled' (an upgrade leaves the old plan there): they never count,
+    // ──   even when the subscription is alive (is_forever), or the centre showed features it no longer has.
     let activeFeatures = [];
     activeSub.items.forEach(item => {
-      if ((item.status === 'active' || activeSub.is_forever) && item.features && Array.isArray(item.features)) {
+      if ((item.status === 'active' || (activeSub.is_forever && item.status !== 'canceled')) && item.features && Array.isArray(item.features)) {
         activeFeatures = [...activeFeatures, ...item.features];
       }
     });

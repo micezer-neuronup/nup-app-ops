@@ -161,7 +161,7 @@ Regla general: se compara lo que tiene (sus features) con el catálogo y se ofre
   - solo tests: Assessment;
   - las dos cosas: un plan completo.
 
-  El nivel (Basic, Professional Pro o Pro) depende de los profesionales y del uso.
+  El nivel (Basic, Professional Pro o Pro) depende de los profesionales y del uso, y nunca es menor que lo que ya incluye su plan: si tiene varios profesionales (`employee_4` o Profesional extra), Pro como mínimo, aunque Amplitude cuente menos.
 - A los legacy siempre se les ofrece el plan nuevo, nunca complementos legacy como All Tests (Michael, 2026-12-02).
 - **Al renovar, un legacy tiene que pasar obligatoriamente a un plan nuevo.** Los planes antiguos no se pueden vender: no están en HubSpot. A veces el plan nuevo se ofrece con un precio muy bajo para que mantenga lo que tenía (Álvaro, chat del 2026-12-02). En Retención, un legacy en la pestaña de renovación lleva como recomendación el plan nuevo equivalente a sus features.
 - La oferta es el plan, nunca el precio: vale para todos los mercados, porque los planes son los mismos.
@@ -195,6 +195,7 @@ Código en `backend-integration/scripts/opportunities/shared/plans.py` (catálog
 
 | Fecha | Cambio |
 | --- | --- |
+| 2026-12-03 | Legacy: el nivel ofrecido nunca es menor que el que ya incluye su plan (con `employee_4` o Profesional extra, Pro como mínimo) |
 | 2026-12-02 | Implementado en las oportunidades: plan del centro, oferta, `test_basic` cuenta como Assessment y comprobación de features (`plans.py`, `plan_check_report.py`) |
 | 2026-12-02 | Productos de HubSpot: mismos planes en todos los mercados (solo anuales), sin legacy. Al renovar, el legacy pasa obligatoriamente a un plan nuevo (Álvaro). Se quita "fuera de España solo etiqueta" |
 | 2026-12-02 | Ofertas: a los legacy siempre el plan nuevo; fuera de España solo la etiqueta del plan; sin recomendación si no está claro |

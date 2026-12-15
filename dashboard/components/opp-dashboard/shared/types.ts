@@ -31,9 +31,30 @@ export interface Opportunity {
   upsell_object?: string | null;
   upsell_owner_id?: string | null;
   upsell_owner_name?: string | null;
+  // Repartida a CS como tarea de HubSpot (opportunities.assignments): owner, tarea, contactos y resultado
+  assignment?: OppAssignment | null;
   // Assessment: upgrade, review, expansion (ya tiene test_all y uso alto, pestaña "Uso alto").
   // Sesiones: access_review, adoption, high_use. Retención: renewal, adoption.
   opportunity_kind?: string;
+}
+
+export interface OppAssignment {
+  track: "churn" | "upsell";
+  owner_name: string | null;
+  created_at: string;
+  task_status: string | null;
+  task_completed_at: string | null;
+  outcome: "positive" | "negative" | "no_answer" | null;
+  outcome_at: string | null;
+  calls: number;
+  emails: number;
+  meetings: number;
+  notes: number;
+  activity_at: string | null;
+  last_activity_at: string | null;
+  lead: boolean;
+  closed_at: string | null;
+  close_reason: string | null;
 }
 
 // trigger_details como objeto (a veces llega como texto JSON)

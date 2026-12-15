@@ -4,6 +4,8 @@ import type { ListColumn } from "../shared/moduleConfig";
 import type { Opportunity } from "../shared/types";
 import { CASES, caseOf, caseLabel } from "../cases";
 import { SOURCE_CONFIGS } from "../sources";
+import { outcomeLabel } from "../shared/Followup";
+import { Phone, Mail, CalendarCheck, StickyNote } from "lucide-react";
 
 // ---------- COLUMNAS DE LOS MÓDULOS QUE MEZCLAN PRODUCTOS ----------
 // Caso (etiqueta de producto y tipo), score, uso en 60 días con la unidad de su producto, tendencia y fecha de detección.
@@ -74,3 +76,36 @@ export function mixedColumns(detail: boolean): ListColumn[] {
     },
   ];
 }
+
+// Gestionadas: seguimiento de las repartidas a CS (resultado marcado en la tarjeta y llamadas, correos, reuniones y notas registrados en
+// HubSpot desde la asignación). Las asignadas a mano y las revisadas no tienen.
+export const followupColumn: ListColumn = {
+  key: "followup",
+  label: "Seguimiento",
+  width: "minmax(170px,1fr)",
+  title: "Resultado marcado por CS en HubSpot y contactos registrados desde la asignación",
+  render: (o) => {
+    const a = o.assignment;
+    if (!a) return <span className="text-foreground/40">—</span>;
+    const counters = [
+      { icon: Phone, n: a.calls, label: "llamadas" },
+      { icon: Mail, n: a.emails, label: "correos" },
+      { icon: CalendarCheck, n: a.meetings, label: "reuniones" },
+      { icon: StickyNote, n: a.notes ?? 0, label: "notas" },
+    ];
+    return (
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-foreground truncate">{outcomeLabel(a) ?? "Sin resultado"}</p>
+        <p className="flex items-center gap-2.5 text-xs text-foreground/55 tabular-nums">
+          {counters.map(({ icon: Icon, n, label }) => (
+            <span key={label} className={`inline-flex items-center gap-1 ${n ? "text-foreground" : ""}`} title={`${n} ${label}`}>
+              <Icon className="h-3 w-3" aria-hidden />
+              {n}
+            </span>
+          ))}
+        </p>
+      </div>
+    );
+  },
+  sortValue: (o) => (o.assignment ? o.assignment.calls + o.assignment.emails + o.assignment.meetings + (o.assignment.notes ?? 0) : -1),
+};

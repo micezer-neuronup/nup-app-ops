@@ -3,6 +3,7 @@ import type { LucideIcon } from "lucide-react";
 import { CheckCircle2 } from "lucide-react";
 import type { Opportunity } from "./types";
 import type { CheckReason } from "./PriorityBadge";
+import { isManaged } from "../cases";
 
 // ---------- CONFIGURACIÓN DE UN MÓDULO DEL TABLERO ----------
 // OppBoard, OpportunityList, ModalOpp y la home son comunes; lo que cambia por módulo vive en <modulo>/config.ts.
@@ -104,5 +105,5 @@ export const REVIEWED_TAB: BoardTab = {
   icon: CheckCircle2,
   empty: "No hay oportunidades revisadas o asignadas",
   hint: "Oportunidades ya revisadas o asignadas a un comercial. Se pueden devolver a pendiente con Deshacer.",
-  filter: (o) => o.status === "completed" || !!o.upsell_object,
+  filter: isManaged,
 };

@@ -1,8 +1,9 @@
-import { Gauge, AlertTriangle, Layers, Inbox, UserCheck, CheckCircle2, type LucideIcon } from "lucide-react";
+import { Gauge, AlertTriangle, Layers, Inbox, UserCheck, CheckCircle2, ThumbsUp, ThumbsDown, PhoneMissed, type LucideIcon } from "lucide-react";
 import type { BoardTab, ModuleConfig, ModuleMetric } from "../shared/moduleConfig";
 import type { CheckReason } from "../shared/PriorityBadge";
-import { CASES, pendingIn, isManaged, type CaseKey } from "../cases";
-import { mixedColumns } from "./columns";
+import type { Opportunity } from "../shared/types";
+import { CASES, pendingIn, isManaged, isAssigned, type CaseKey } from "../cases";
+import { mixedColumns, followupColumn } from "./columns";
 import { ASSESSMENT_CONFIG } from "../assessment/config";
 import { T as SESSIONS_T } from "../sessions/config";
 import { T as RETENTION_T } from "../retention/config";
@@ -53,7 +54,13 @@ const PLAN_HELP = {
   term: "Plan",
   text: "Plan del centro según sus features y productos (debajo del nombre) y, si está claro, el plan a ofrecer: siempre uno de los que se venden. A un plan legacy se le ofrece el plan nuevo que cubre lo que usa.",
 };
-const MANAGED_HELP = { term: "Revisadas y asignadas", text: "Al revisarla o asignarla, la oportunidad pasa al módulo Gestionadas." };
+const MANAGED_HELP = {
+  term: "Revisadas y asignadas",
+  text: "Al revisarla o asignarla, la oportunidad pasa al módulo Gestionadas. Las repartidas a CS como tarea de HubSpot siguen aquí hasta que CS marca el resultado en la tarjeta.",
+};
+
+// Resultado que CS marca en la tarjeta de HubSpot (Gestionadas filtra por él)
+const outcomeIs = (outcome: string) => (o: Opportunity) => o.assignment?.outcome === outcome;
 
 const ASSESSMENT_REASONS: CheckReason[] = ["no_active_subscription", "cancelled_with_access", "access_unverified", "test_all_unverified", "plan_mismatch"];
 
@@ -136,7 +143,38 @@ export const MANAGED_CONFIG: ModuleConfig = {
   metric: MIXED_METRIC,
   tabs: [
     { key: "all", label: "Todas", icon: Inbox, empty: "No hay oportunidades revisadas o asignadas", hint: "Revisadas o asignadas, de todos los productos.", filter: isManaged },
-    { key: "assigned", label: "Asignadas", icon: UserCheck, empty: "No hay oportunidades asignadas", hint: "Asignadas a un comercial.", filter: (o) => !!o.upsell_object },
+    {
+      key: "positive",
+      label: "Interés / Renovará",
+      icon: ThumbsUp,
+      empty: "Ninguna con resultado positivo",
+      hint: "CS marcó en HubSpot \"Hay interés\" (upsell, se crea un lead a su nombre) o \"Renovará\" (churn).",
+      filter: outcomeIs("positive"),
+    },
+    {
+      key: "negative",
+      label: "Sin interés / No renueva",
+      icon: ThumbsDown,
+      empty: "Ninguna con resultado negativo",
+      hint: "CS marcó en HubSpot \"Sin interés\" (upsell) o \"No quiere renovar\" (churn).",
+      filter: outcomeIs("negative"),
+    },
+    {
+      key: "no_answer",
+      label: "No contesta",
+      icon: PhoneMissed,
+      empty: "Ninguna sin respuesta",
+      hint: "CS lo intentó y el centro no contestó. La tarea sigue abierta: puede cambiar el resultado más adelante.",
+      filter: outcomeIs("no_answer"),
+    },
+    {
+      key: "assigned",
+      label: "Asignadas a mano",
+      icon: UserCheck,
+      empty: "No hay oportunidades asignadas a mano",
+      hint: "Asignadas a un comercial desde el tablero (no repartidas como tarea de HubSpot).",
+      filter: (o) => isAssigned(o) && !o.assignment,
+    },
     {
       key: "reviewed",
       label: "Revisadas",
@@ -147,7 +185,7 @@ export const MANAGED_CONFIG: ModuleConfig = {
     },
   ],
   reasons: [...ASSESSMENT_REASONS, "had_test_all_before"],
-  columns: mixedColumns(true),
+  columns: [...mixedColumns(true), followupColumn],
   help: [
     CASE_HELP,
     PLAN_HELP,

@@ -237,6 +237,39 @@ CREATE TABLE opportunities.opportunity_detections (
 CREATE INDEX idx_opportunity_detections_detected_at ON opportunities.opportunity_detections (detected_at DESC);
 CREATE INDEX idx_opportunity_detections_opportunity_id ON opportunities.opportunity_detections (opportunity_id);
 
+-- Opportunities handed to CS as HubSpot tasks (migration 014, services/opportunityAssignment.js)
+CREATE TABLE opportunities.assignments (
+  id                  serial PRIMARY KEY,
+  opportunity_id      integer NOT NULL UNIQUE REFERENCES opportunities.commercial_opportunity(id) ON DELETE CASCADE,
+  center_id           varchar(50) NOT NULL,
+  hubspot_company_id  varchar(50) NOT NULL,
+  track               varchar(10) NOT NULL CHECK (track IN ('churn', 'upsell')),
+  owner_id            varchar(50) NOT NULL,
+  owner_user_id       varchar(50),
+  owner_name          text,
+  hubspot_task_id     varchar(50),
+  task_status         varchar(20),
+  task_completed_at   timestamptz,
+  activity_at         timestamptz,
+  calls               integer NOT NULL DEFAULT 0,
+  emails              integer NOT NULL DEFAULT 0,
+  meetings            integer NOT NULL DEFAULT 0,
+  notes               integer NOT NULL DEFAULT 0,
+  last_activity_at    timestamptz,
+  outcome             varchar(20) CHECK (outcome IN ('positive', 'negative', 'no_answer')),
+  outcome_at          timestamptz,
+  outcome_owner_id    varchar(50),
+  hubspot_lead_id     varchar(50),
+  lead_status         varchar(20),
+  closed_at           timestamptz,
+  close_reason        text,
+  created_at          timestamptz NOT NULL DEFAULT NOW(),
+  updated_at          timestamptz NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_assignments_open ON opportunities.assignments (owner_id, track) WHERE closed_at IS NULL;
+CREATE INDEX idx_assignments_center ON opportunities.assignments (center_id);
+CREATE INDEX idx_assignments_created ON opportunities.assignments (created_at DESC);
+
 
 -- ────── billing: Zoho invoices, credit notes and their articles, copied from HubSpot (services/billingSync.js) ─────────────────────
 -- Keys and links: see migrations/009_billing.sql

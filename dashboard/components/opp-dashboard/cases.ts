@@ -110,11 +110,18 @@ export function caseOf(o: Pick<Opportunity, "product" | "opportunity_kind" | "tr
 export const caseLabel = (key: CaseKey | null, detail = true) =>
   !key ? "—" : detail ? `${CASES[key].source} · ${CASES[key].what}` : CASES[key].source;
 
-// Gestionadas: revisadas en el tablero o asignadas a un comercial (de cualquier producto)
-export const isManaged = (o: Opportunity) => o.status === "completed" || !!o.upsell_object;
+// Repartida a CS (tarea de HubSpot) y aún sin resultado marcado en la tarjeta: sigue en su módulo, con su seguimiento
+export const awaitingOutcome = (o: Opportunity) => !!o.assignment && !o.assignment.outcome;
 
-// Pendientes de un caso: sin revisar y sin asignar (las asignadas van a Gestionadas, así cada una sale en un solo sitio)
+// Asignada a mano desde el tablero, o repartida a CS con resultado ya marcado (cualquiera de los tres botones)
+export const isAssigned = (o: Opportunity) => !!o.upsell_object && !awaitingOutcome(o);
+
+// Gestionadas: revisadas en el tablero o asignadas (de cualquier producto)
+export const isManaged = (o: Opportunity) => o.status === "completed" || isAssigned(o);
+
+// Pendientes de un caso: sin revisar y sin asignar (las asignadas van a Gestionadas, así cada una sale en un solo sitio).
+// Las repartidas a CS sin resultado siguen aquí hasta que CS lo marca.
 export const pendingIn = (keys: CaseKey[]) => (o: Opportunity) => {
   const key = caseOf(o);
-  return o.status === "pending" && !o.upsell_object && key !== null && keys.includes(key);
+  return o.status === "pending" && !isAssigned(o) && key !== null && keys.includes(key);
 };

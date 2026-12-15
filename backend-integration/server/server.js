@@ -41,6 +41,8 @@ const { processSubscriptionUpsert,
 const { runStripeCatchup } = require('./services/stripeCatchup');
 const { runCentersSync } = require('./services/centersSync');
 const { runBillingSync } = require('./services/billingSync');
+const { verifyHubspotSignature, checkEmbedToken, cardItem } = require('./services/hubspotEmbed');
+const { runAssignment, syncAssignments, checkLeads, recordOutcome, assignmentsFor, cardAssignment } = require('./services/opportunityAssignment');
 
 const { syncSingleSubscriptionToHubspot, 
         resolveCompanyData, 
@@ -169,7 +171,8 @@ app.post(
 // ────── Global Middleware: JSON Parsers ───────────────────────────
 // ─── We apply JSON parsing. This will apply to all routes defined below
 // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-app.use(express.json());
+// ── rawBody: the HubSpot signature (services/hubspotEmbed.js) is over the body exactly as it was sent
+app.use(express.json({ verify: (req, res, buf) => { req.rawBody = buf.toString('utf8'); } }));
 
 
 
@@ -232,6 +235,74 @@ app.get('/api/company-data', async (req, res) => {
 
 
 
+
+
+
+// ────── Endpoints: opportunities in HubSpot ─────────────────────────────────────────────────────────────────────────────────────
+// ─── /api/hubspot/opportunities: called by the "Backend Integration" card (company or deal; hubspot.fetch, signed by HubSpot, see
+// ───   services/hubspotEmbed.js). Pending opportunities of the centre of the record (company, or the company of a deal),
+// ───   each one with its case, why it is there, the plan to offer and a short-lived token to open its modal. If it was handed
+// ───   to CS (services/opportunityAssignment.js): who has it, whether it is the viewer's (signed userId) and the outcome.
+// ─── POST /api/hubspot/opportunities/:id/outcome: the outcome CS picks on the card (signed; who = the signed userId).
+// ─── /api/opportunities/:id/embed?t=token: the opportunity for the modal embedded in the iframe (/opp/[id]). Without a
+// ───   valid token, nothing: CS only sees the modals HubSpot opens for them, never the list.
+// ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+app.get('/api/hubspot/opportunities', verifyHubspotSignature, async (req, res) => {
+  const { objectId, objectTypeId } = req.query;
+  if (!objectId || !objectTypeId) {
+    return res.status(400).json({ error: 'objectId and objectTypeId are required' });
+  }
+  try {
+    const company = await resolveCompanyData(objectId, objectTypeId);
+    const centerId = company.properties?.nup_center_id;
+    const opportunities = await getAllOpportunities({ centerId, status: 'pending' });
+    const assignments = await assignmentsFor(opportunities.map((o) => o.id));
+    log("INFO", "HUBSPOT_CARD", "Opportunities for card", { centerId, count: opportunities.length, userId: req.query.userId });
+    res.json({
+      centerId,
+      opportunities: opportunities.map((o) => ({
+        ...cardItem(o),
+        assignment: cardAssignment(assignments.get(o.id), req.query.userId),
+      })),
+    });
+  } catch (err) {
+    log("ERROR", "HUBSPOT_CARD", "Error in /api/hubspot/opportunities", { error: err.message });
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/hubspot/opportunities/:id/outcome', verifyHubspotSignature, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) {
+    return res.status(400).json({ error: 'Invalid opportunity id' });
+  }
+  try {
+    const a = await recordOutcome(id, req.body?.outcome, req.query.userId);
+    res.json({ assignment: cardAssignment(a, req.query.userId) });
+  } catch (err) {
+    log(err.status ? "WARN" : "ERROR", "HUBSPOT_CARD", "Error recording outcome", { id, error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.get('/api/opportunities/:id/embed', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) {
+    return res.status(400).json({ error: 'Invalid opportunity id' });
+  }
+  if (!checkEmbedToken(id, req.query.t)) {
+    return res.status(401).json({ error: 'Enlace caducado o no válido. Vuelve a abrirlo desde HubSpot.' });
+  }
+  try {
+    const [opportunity] = await getAllOpportunities({ id });
+    if (!opportunity) {
+      return res.status(404).json({ error: 'La oportunidad ya no está activa.' });
+    }
+    res.json(opportunity);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
 
 
 
@@ -573,6 +644,37 @@ cron.schedule('45 6 * * 1', () => {
       log("WARN", "CRON_RETENTION", `Retention detector exited with code ${code}`);
     }
   });
+});
+
+
+// ────── Cron jobs: opportunities to CS (services/opportunityAssignment.js) ────────────────────
+// ─── Monday 08:00 (after every detector): the best churn and upsell opportunities become HubSpot tasks for CS.
+// ─── Daily 08:30: task status, activity on the company and closing. Every 15 min: leads we created never left without owner
+// ─── (the stock control app hands out leads with an empty sdr_who_manages every hour).
+// ─── CS owners in services/csOwners.js (CS_OWNERS): empty = nothing is assigned.
+// ───────────────────────────────────────────────────────────────────────────
+cron.schedule('0 8 * * 1', async () => {
+  try {
+    await runAssignment();
+  } catch (err) {
+    log("ERROR", "CRON_ASSIGN", `Opportunity assignment failed: ${err.message}`);
+  }
+});
+
+cron.schedule('30 8 * * *', async () => {
+  try {
+    await syncAssignments();
+  } catch (err) {
+    log("ERROR", "CRON_ASSIGN", `Assignment sync failed: ${err.message}`);
+  }
+});
+
+cron.schedule('*/15 * * * *', async () => {
+  try {
+    await checkLeads();
+  } catch (err) {
+    log("ERROR", "CRON_ASSIGN", `Lead check failed: ${err.message}`);
+  }
 });
 
 

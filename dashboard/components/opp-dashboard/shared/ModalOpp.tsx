@@ -30,6 +30,8 @@ import { trendOf, TrendCell } from "./OpportunityList";
 import { parseTrigger, type Opportunity } from "./types";
 import { caseOf } from "../cases";
 import { GUIDES } from "../guides";
+import { Followup } from "./Followup";
+import { ModeSwitcher } from "@/components/layout/mode-switcher";
 import type { ModuleConfig } from "./moduleConfig";
 
 // ---------- HELPERS ----------
@@ -247,6 +249,10 @@ interface ModalOppProps {
   onReview?: (id: number) => void;
   onUndo?: (id: number) => void;
   onAssignUpsell?: (opp: Opportunity) => void;
+  // Página dentro del iframe de HubSpot (/opp/[id]): sin overlay, sin cerrar y sin acciones (solo lectura para CS)
+  embedded?: boolean;
+  // Modal normal pero sin el pie de acciones (Abrir en HubSpot, Asignar, Revisar): dashboard general del centro
+  readOnly?: boolean;
 }
 
 export function ModalOpp({
@@ -256,6 +262,8 @@ export function ModalOpp({
   onReview,
   onUndo,
   onAssignUpsell,
+  embedded = false,
+  readOnly = false,
 }: ModalOppProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -267,6 +275,7 @@ export function ModalOpp({
 
   // Foco al diálogo al abrir, Escape cierra y el foco vuelve a donde estaba al cerrar
   useEffect(() => {
+    if (embedded) return;
     const previous = document.activeElement as HTMLElement | null;
     dialogRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
@@ -278,7 +287,7 @@ export function ModalOpp({
       document.removeEventListener("keydown", onKey);
       previous?.focus?.();
     };
-  }, []);
+  }, [embedded]);
 
   const handleCopy = (key: string, value: string) => {
     navigator.clipboard.writeText(value);
@@ -345,30 +354,198 @@ export function ModalOpp({
     : [];
 
   const pending = opp.status === "pending";
+  // En los iframes de HubSpot (página embebida y dashboard del centro) el modal es más compacto para caber sin scroll:
+  // menos relleno y separación, y la gráfica más baja. Las variantes [&_…] pisan el p-4 de cada Section.
+  const dense = embedded || readOnly;
+  // Seguimiento de la tarea de HubSpot (solo en el tablero): otra distribución y el modal algo más ancho, en vez de más alto
+  const followup = !dense && opp.assignment ? opp.assignment : null;
+
+  // ── Secciones del cuerpo: se colocan distinto si la oportunidad está repartida a CS (followup)
+  // POR QUÉ ESTÁ AQUÍ
+  const whySection = (
+    <Section title="¿Por qué está aquí?">
+      {trackReason && <p className="text-base font-medium text-foreground mb-3">{trackReason}</p>}
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+        {customKpis ? (
+          customKpis.map((k) => <Kpi key={k.label} label={k.label} value={k.value} sub={k.sub} title={k.title} />)
+        ) : (
+        <>
+        <Kpi
+          label="Score"
+          value={opp.score ?? 0}
+          sub={topPct !== null ? `Top ${topPct}%` : undefined}
+          title="Puntuación de 0 a 100"
+          popover={hasParts ? <ScoreBreakdown parts={parts} /> : undefined}
+        />
+        <Kpi label={metric.column} value={opp.total_tests_60d} sub={`${perActiveDay} por día activo`} />
+        <Kpi
+          label="Días activos"
+          value={
+            <>
+              {opp.active_days_60d}
+              <span className="text-base font-medium text-foreground/50"> / {windowDays}</span>
+            </>
+          }
+          sub={metric.activeDaysSub}
+        />
+        <Kpi
+          label="Tendencia"
+          value={
+            <span className="text-lg">
+              <TrendCell trend={trend} />
+            </span>
+          }
+          sub={recent !== null && previous !== null ? `${recent} vs ${previous} ${metric.many}` : undefined}
+          title={`${metric.many[0].toUpperCase() + metric.many.slice(1)} de los últimos 30 días frente a los 30 anteriores`}
+        />
+        </>
+        )}
+      </div>
+
+      {/* Detalle: cada cifra por separado (detalle de sesiones, o el del módulo: config.detail) */}
+      {sessionDetail.length > 0 && (
+        <dl className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
+          {sessionDetail.map((d) => (
+            <div key={d.key} className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-2 py-1">
+              <dt className="text-foreground/60">{d.label}</dt>
+              <dd className="tabular-nums font-semibold text-foreground">{d.format(td?.[d.key])}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+
+      {/* Plan del centro, oferta y aviso si sus features no coinciden con sus productos */}
+      {plan && <PlanBlock data={plan} />}
+
+      {/* Detalles técnicos: umbrales del detector, plegados en una fila compacta */}
+      {technical.length > 0 && (
+        <details className="group mt-3">
+          <summary className="inline-flex items-center gap-1.5 cursor-pointer list-none rounded-md px-1.5 py-0.5 -ml-1.5 text-xs text-foreground/60 hover:text-foreground hover:bg-muted/60 transition-colors [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" aria-hidden />
+            Detalles técnicos
+          </summary>
+          <dl
+            className="mt-2 flex flex-wrap items-center gap-1.5 text-xs"
+            title="Umbrales del detector, iguales para todos los centros"
+          >
+            {technical.map((t) => (
+              <div key={t.key} className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-2 py-1">
+                <dt className="text-foreground/60">{t.label}</dt>
+                <dd className="tabular-nums font-semibold text-foreground">{t.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      )}
+    </Section>
+  );
+  // ACTIVIDAD — crece para que su borde inferior coincida con el de Contacto
+  const activitySection = (
+    <Section title={`Actividad · últimos ${windowDays} días`} className="flex-1 flex flex-col">
+      <div className="flex-1 min-h-0 flex flex-col">
+        <UsageChart
+          opportunityId={opp.id}
+          detectedAt={opp.created_at}
+          one={metric.one}
+          many={metric.many}
+          secondary={config.usageSecondary}
+        />
+      </div>
+    </Section>
+  );
+  // SUGERENCIA DE ENFOQUE — brief de IA del job semanal o, si no hay, la guía fija del caso
+  const briefSection = brief && (
+    <section className="bg-card rounded-lg p-4 border border-border/60 shadow-sm">
+      <div className="flex items-center justify-between gap-2 mb-2.5">
+        <h3 className={sectionTitle}>{aiBrief ? "Sugerencia de enfoque" : "Cómo proceder"}</h3>
+        {aiBrief ? (
+          <Tag tone="cyan" icon={Sparkles} label="IA" title="Generada automáticamente con los datos de uso del centro" />
+        ) : (
+          <Tag tone="neutral" icon={BookOpen} label="Guía" title="Pasos a seguir en todos los casos de este tipo" />
+        )}
+      </div>
+      <p className="text-sm text-foreground leading-relaxed">{brief.summary}</p>
+      {brief.points?.length > 0 && (
+        <ul className="mt-2 flex flex-col gap-1.5">
+          {brief.points.map((point, i) => (
+            <li key={i} className="flex gap-2 text-sm text-foreground leading-relaxed">
+              <span className="text-[#00a4c2] shrink-0" aria-hidden>
+                •
+              </span>
+              <span>{point}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {aiBrief && opp.ai_brief_at && (
+        <p className="mt-2.5 text-xs text-foreground/50">Generada el {formatDateShort(opp.ai_brief_at)}</p>
+      )}
+    </section>
+  );
+  const contactSection = (
+    <Section title="Contacto" className="flex-1">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 xl:grid-cols-2 gap-1">
+        <CopyField
+          icon={Mail}
+          label="Email"
+          value={opp.email}
+          copied={copiedKey === "email"}
+          onCopy={() => opp.email && handleCopy("email", opp.email)}
+        />
+        <CopyField
+          icon={Phone}
+          label="Teléfono"
+          value={opp.phone}
+          copied={copiedKey === "phone"}
+          onCopy={() => opp.phone && handleCopy("phone", opp.phone)}
+        />
+        <CopyField icon={Users} label="Segmento" value={opp.segment} />
+        <CopyField icon={Globe} label="Mercado" value={opp.market} />
+      </div>
+    </Section>
+  );
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-      onClick={onClose}
+      className={
+        embedded
+          ? // fixed: the page itself never scrolls inside HubSpot's iframe, only the body below the header
+            "fixed inset-0 flex flex-col bg-background"
+          : "fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+      }
+      onClick={embedded ? undefined : onClose}
     >
       <div
         ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
+        role={embedded ? "main" : "dialog"}
+        aria-modal={embedded ? undefined : true}
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="relative max-w-5xl w-full max-h-[92vh] bg-background border border-border rounded-xl shadow-2xl flex flex-col overflow-hidden outline-none"
+        className={
+          embedded
+            ? "relative w-full flex-1 min-h-0 bg-background flex flex-col outline-none"
+            : `relative ${followup ? "max-w-6xl" : "max-w-5xl"} w-full max-h-[92vh] bg-background border border-border rounded-xl shadow-2xl flex flex-col overflow-hidden outline-none`
+        }
         onClick={(e) => e.stopPropagation()}
       >
         {/* CABECERA */}
-        <div className="relative bg-background px-5 py-3.5 border-b border-border/60 shrink-0">
-          <button
-            onClick={onClose}
-            className="absolute top-3.5 right-3.5 inline-flex items-center justify-center h-9 w-9 rounded-full hover:bg-muted text-foreground/70 hover:text-foreground transition-colors"
-            aria-label="Cerrar"
-          >
-            <X className="h-5 w-5" aria-hidden />
-          </button>
+        <div className={`relative bg-background px-5 border-b border-border/60 shrink-0 ${dense ? "py-2.5" : "py-3.5"}`}>
+          {/* Embebido en HubSpot no hay cerrar (lo cierra HubSpot): en su sitio, el botón de tema */}
+          {embedded && (
+            <div className="absolute top-2 right-3">
+              <ModeSwitcher />
+            </div>
+          )}
+          {!embedded && (
+            <button
+              onClick={onClose}
+              className="absolute top-3.5 right-3.5 inline-flex items-center justify-center h-9 w-9 rounded-full hover:bg-muted text-foreground/70 hover:text-foreground transition-colors"
+              aria-label="Cerrar"
+            >
+              <X className="h-5 w-5" aria-hidden />
+            </button>
+          )}
 
           <div className="flex items-center gap-3 flex-wrap pr-12">
             <h2 id={titleId} className="text-xl font-semibold text-foreground leading-tight">
@@ -420,160 +597,41 @@ export function ModalOpp({
         </div>
 
         {/* CUERPO CON SCROLL SI HACE FALTA */}
-        <div className="flex-1 min-h-0 p-4 overflow-y-auto scrollbar-thin scrollbar-thumb-[#00a4c2]/30 scrollbar-track-transparent">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-            {/* COLUMNA IZQUIERDA */}
-            <div className="md:col-span-7 flex flex-col gap-4 min-w-0">
-              {/* POR QUÉ ESTÁ AQUÍ */}
-              <Section title="¿Por qué está aquí?">
-                {trackReason && <p className="text-base font-medium text-foreground mb-3">{trackReason}</p>}
-
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-                  {customKpis ? (
-                    customKpis.map((k) => <Kpi key={k.label} label={k.label} value={k.value} sub={k.sub} title={k.title} />)
-                  ) : (
-                  <>
-                  <Kpi
-                    label="Score"
-                    value={opp.score ?? 0}
-                    sub={topPct !== null ? `Top ${topPct}%` : undefined}
-                    title="Puntuación de 0 a 100"
-                    popover={hasParts ? <ScoreBreakdown parts={parts} /> : undefined}
-                  />
-                  <Kpi label={metric.column} value={opp.total_tests_60d} sub={`${perActiveDay} por día activo`} />
-                  <Kpi
-                    label="Días activos"
-                    value={
-                      <>
-                        {opp.active_days_60d}
-                        <span className="text-base font-medium text-foreground/50"> / {windowDays}</span>
-                      </>
-                    }
-                    sub={metric.activeDaysSub}
-                  />
-                  <Kpi
-                    label="Tendencia"
-                    value={
-                      <span className="text-lg">
-                        <TrendCell trend={trend} />
-                      </span>
-                    }
-                    sub={recent !== null && previous !== null ? `${recent} vs ${previous} ${metric.many}` : undefined}
-                    title={`${metric.many[0].toUpperCase() + metric.many.slice(1)} de los últimos 30 días frente a los 30 anteriores`}
-                  />
-                  </>
-                  )}
-                </div>
-
-                {/* Detalle: cada cifra por separado (detalle de sesiones, o el del módulo: config.detail) */}
-                {sessionDetail.length > 0 && (
-                  <dl className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
-                    {sessionDetail.map((d) => (
-                      <div key={d.key} className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-2 py-1">
-                        <dt className="text-foreground/60">{d.label}</dt>
-                        <dd className="tabular-nums font-semibold text-foreground">{d.format(td?.[d.key])}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                )}
-
-                {/* Plan del centro, oferta y aviso si sus features no coinciden con sus productos */}
-                {plan && <PlanBlock data={plan} />}
-
-                {/* Detalles técnicos: umbrales del detector, plegados en una fila compacta */}
-                {technical.length > 0 && (
-                  <details className="group mt-3">
-                    <summary className="inline-flex items-center gap-1.5 cursor-pointer list-none rounded-md px-1.5 py-0.5 -ml-1.5 text-xs text-foreground/60 hover:text-foreground hover:bg-muted/60 transition-colors [&::-webkit-details-marker]:hidden">
-                      <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" aria-hidden />
-                      Detalles técnicos
-                    </summary>
-                    <dl
-                      className="mt-2 flex flex-wrap items-center gap-1.5 text-xs"
-                      title="Umbrales del detector, iguales para todos los centros"
-                    >
-                      {technical.map((t) => (
-                        <div key={t.key} className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-2 py-1">
-                          <dt className="text-foreground/60">{t.label}</dt>
-                          <dd className="tabular-nums font-semibold text-foreground">{t.value}</dd>
-                        </div>
-                      ))}
-                    </dl>
-                  </details>
-                )}
-              </Section>
-
-              {/* ACTIVIDAD — crece para que su borde inferior coincida con el de Contacto */}
-              <Section title={`Actividad · últimos ${windowDays} días`} className="flex-1 flex flex-col">
-                <div className="flex-1 min-h-0 flex flex-col">
-                  <UsageChart
-                    opportunityId={opp.id}
-                    detectedAt={opp.created_at}
-                    one={metric.one}
-                    many={metric.many}
-                    secondary={config.usageSecondary}
-                  />
-                </div>
-              </Section>
+        <div
+          className={`flex-1 min-h-0 overflow-y-auto scrollbar-thin scrollbar-thumb-[#00a4c2]/30 scrollbar-track-transparent ${
+            dense ? "p-3 [&_section]:p-3 [&_h3]:mb-2 [&_[role=img]]:min-h-[130px]" : "p-4"
+          }`}
+        >
+          {followup ? (
+            // Repartida a CS (solo en el tablero): arriba seguimiento en HubSpot + contacto; cómo proceder a lo ancho; por qué + actividad
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+              <div className="md:col-span-7 flex flex-col min-w-0">
+                <Followup a={followup} />
+              </div>
+              <div className="md:col-span-5 flex flex-col min-w-0">{contactSection}</div>
+              {briefSection && <div className="md:col-span-12 min-w-0">{briefSection}</div>}
+              <div className="md:col-span-7 flex flex-col min-w-0">{whySection}</div>
+              <div className="md:col-span-5 flex flex-col min-w-0">{activitySection}</div>
             </div>
+          ) : (
+            <div className={`grid grid-cols-1 md:grid-cols-12 ${dense ? "gap-3" : "gap-4"}`}>
+              {/* COLUMNA IZQUIERDA */}
+              <div className={`md:col-span-7 flex flex-col min-w-0 ${dense ? "gap-3" : "gap-4"}`}>
+                {whySection}
+                {activitySection}
+              </div>
 
-            {/* COLUMNA DERECHA */}
-            <div className="md:col-span-5 flex flex-col gap-4 min-w-0">
-              {/* SUGERENCIA DE ENFOQUE — brief de IA del job semanal o, si no hay, la guía fija del caso */}
-              {brief && (
-                <section className="bg-card rounded-lg p-4 border border-border/60 shadow-sm">
-                  <div className="flex items-center justify-between gap-2 mb-2.5">
-                    <h3 className={sectionTitle}>{aiBrief ? "Sugerencia de enfoque" : "Cómo proceder"}</h3>
-                    {aiBrief ? (
-                      <Tag tone="cyan" icon={Sparkles} label="IA" title="Generada automáticamente con los datos de uso del centro" />
-                    ) : (
-                      <Tag tone="neutral" icon={BookOpen} label="Guía" title="Pasos a seguir en todos los casos de este tipo" />
-                    )}
-                  </div>
-                  <p className="text-sm text-foreground leading-relaxed">{brief.summary}</p>
-                  {brief.points?.length > 0 && (
-                    <ul className="mt-2 flex flex-col gap-1.5">
-                      {brief.points.map((point, i) => (
-                        <li key={i} className="flex gap-2 text-sm text-foreground leading-relaxed">
-                          <span className="text-[#00a4c2] shrink-0" aria-hidden>
-                            •
-                          </span>
-                          <span>{point}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {aiBrief && opp.ai_brief_at && (
-                    <p className="mt-2.5 text-xs text-foreground/50">Generada el {formatDateShort(opp.ai_brief_at)}</p>
-                  )}
-                </section>
-              )}
-
-              <Section title="Contacto" className="flex-1">
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 xl:grid-cols-2 gap-1">
-                  <CopyField
-                    icon={Mail}
-                    label="Email"
-                    value={opp.email}
-                    copied={copiedKey === "email"}
-                    onCopy={() => opp.email && handleCopy("email", opp.email)}
-                  />
-                  <CopyField
-                    icon={Phone}
-                    label="Teléfono"
-                    value={opp.phone}
-                    copied={copiedKey === "phone"}
-                    onCopy={() => opp.phone && handleCopy("phone", opp.phone)}
-                  />
-                  <CopyField icon={Users} label="Segmento" value={opp.segment} />
-                  <CopyField icon={Globe} label="Mercado" value={opp.market} />
-                </div>
-              </Section>
-
+              {/* COLUMNA DERECHA */}
+              <div className={`md:col-span-5 flex flex-col min-w-0 ${dense ? "gap-3" : "gap-4"}`}>
+                {briefSection}
+                {contactSection}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* PIE CON BOTONES — siempre fijo */}
+        {/* PIE CON BOTONES — siempre fijo. Embebido en HubSpot no hay acciones: CS solo consulta */}
+        {!embedded && !readOnly && (
         <div className="border-t border-border/60 bg-background/95 px-4 py-3 flex flex-wrap items-center gap-2 shrink-0">
           <Button variant="outline" className="h-10 text-sm" onClick={openHubSpot}>
             <HubSpotIcon className="h-4 w-4 mr-2 text-orange-400" />
@@ -603,6 +661,7 @@ export function ModalOpp({
             </Button>
           ) : null}
         </div>
+        )}
 
         {/* Aviso para lectores de pantalla al copiar */}
         <span className="sr-only" aria-live="polite">

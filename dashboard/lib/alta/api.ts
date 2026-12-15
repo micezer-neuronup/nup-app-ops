@@ -38,14 +38,16 @@ export interface CenterSubscription {
   end: string | null;
   // Última factura de Stripe (suscripciones de pago), en formato factura
   invoice?: { lines: SummaryLine[]; vat_rate: number; net: number; vat: number; total: number;
-    number: string | null; status: string | null; date: string | null } | null;
+    number: string | null; status: string | null; date: string | null;
+    paid_at?: string | null; due_date?: string | null; amount_paid?: number; amount_remaining?: number;
+    period_start?: string | null; period_end?: string | null } | null;
 }
 
 export interface SummaryLine { name: string; base: number; discount_pct: number; net: number; vat: number; total: number }
 
 // Qué tiene ya el cliente al abrir el panel (lo decide el backend con Stripe, la BD de Michael y el registro)
 export interface CenterState {
-  status: 'none' | 'no_subscription' | 'trial' | 'pending_link' | 'paid' | 'processing' | 'manual' | 'unknown';
+  status: 'none' | 'no_subscription' | 'previous' | 'trial' | 'pending_link' | 'paid' | 'processing' | 'manual' | 'unknown';
   center_id: string | null;
   contact_email: string;
   contact_name: string;
@@ -57,6 +59,19 @@ export interface CenterState {
     seller_email: string | null;
     summary: { lines: SummaryLine[]; vat_rate: number; net: number; vat: number; total: number };
   };
+}
+
+// Envío que falló (App o Stripe no respondieron): se puede reintentar con los mismos datos
+export interface FailedAlta {
+  kind: Kind;
+  at: string;
+  error: string;
+  seller_email: string | null;
+  plan_name: string | null;
+  trial_days: number | null;
+  center_name: string | null;
+  user_email: string | null;
+  summary: { lines: SummaryLine[]; vat_rate: number; net: number; vat: number; total: number } | null;
 }
 
 export interface DealContext {
@@ -74,6 +89,7 @@ export interface DealContext {
   needs_contact_choice: boolean;
   previous: { kind: Kind; created_at: string }[];
   center_state: CenterState;
+  failed: FailedAlta[];
   // Equipo de pruebas (Michael, Álvaro, Esteban): puede elegir el comercial entre los usuarios de HubSpot
   seller_picker: boolean;
   owners: { email: string; name: string }[];
@@ -156,4 +172,14 @@ export const cancelTrial = (dealId: string, companyId: string | null, contactId:
 export const annulSale = (dealId: string, companyId: string | null, contactId: string | null, viewerEmail: string | null) =>
   request<{ ok: boolean; mock: boolean; warnings: string[] }>('/api/sale/annul', {
     method: 'POST', body: JSON.stringify({ deal_id: dealId, company_id: companyId, contact_id: contactId, viewer_email: viewerEmail }),
+  });
+
+export const retryAlta = (dealId: string, kind: Kind, companyId: string | null, contactId: string | null, viewerEmail: string | null) =>
+  request<AltaResponse>('/api/alta/retry', {
+    method: 'POST', body: JSON.stringify({ deal_id: dealId, kind, company_id: companyId, contact_id: contactId, viewer_email: viewerEmail }),
+  });
+
+export const discardAlta = (dealId: string, kind: Kind, companyId: string | null, contactId: string | null, viewerEmail: string | null) =>
+  request<{ ok: boolean }>('/api/alta/discard', {
+    method: 'POST', body: JSON.stringify({ deal_id: dealId, kind, company_id: companyId, contact_id: contactId, viewer_email: viewerEmail }),
   });

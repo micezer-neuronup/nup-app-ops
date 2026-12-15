@@ -42,7 +42,7 @@ export function GeneralDashboard({ data }: { data?: any }) {
 
   const nup2goBalance = props.nup2go_balance ?? 0;
   const nup2goPatients = props.nup2go_patients ?? 0;
-  const lastNup2goAssignment = props.last_nup2go_assigment ?? null;
+  const lastNup2goAssignment = props.last_nup2go_assignment ?? null;
   const lastNup2goPaymentDate = props.last_nup2go_payment_date ?? null;
 
   const currency = props.currency__por_definir_ || "—";

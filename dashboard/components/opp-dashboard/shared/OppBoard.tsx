@@ -18,6 +18,32 @@ export type { Detection, Opportunity } from "./types";
 
 const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL || "";
 
+// Valores por defecto de una oportunidad del servidor (tablero y modal embebido en HubSpot, /opp/[id])
+export const normalizeOpportunity = (opp: any): Opportunity => ({
+  ...opp,
+  center_name: opp.center_name || `Centro ${opp.center_id}`,
+  email: opp.email || "-",
+  phone: opp.phone || "-",
+  segment: opp.segment || "-",
+  market: opp.market || "-",
+  trigger_details: opp.trigger_details || null,
+  hubspot_company_id: opp.hubspot_company_id || null,
+  hubspot_portal_id: opp.hubspot_portal_id || null,
+  hubspot_ui_domain: opp.hubspot_ui_domain || "app.hubspot.com",
+  hubspot_task_id: opp.hubspot_task_id || null,
+  upsell_object: opp.upsell_object || null,
+  upsell_owner_id: opp.upsell_owner_id || null,
+  upsell_owner_name: opp.upsell_owner_name || null,
+  assignment: opp.assignment || null,
+  avg_daily_60d: typeof opp.avg_daily_60d === "number" ? opp.avg_daily_60d : 0,
+  score: typeof opp.score === "number" ? opp.score : 0,
+  total_tests_60d: typeof opp.total_tests_60d === "number" ? opp.total_tests_60d : 0,
+  active_days_60d: typeof opp.active_days_60d === "number" ? opp.active_days_60d : 0,
+  detections: Array.isArray(opp.detections) ? opp.detections : [],
+  opportunity_kind: opp.opportunity_kind || 'upgrade',
+});
+
+
 type PriorityFilter = "all" | "alta" | "media";
 
 // ---------- TABLERO COMÚN DE UN MÓDULO (Ampliar plan, Uso alto, Revisar, Adopción, Retención, Gestionadas) ----------
@@ -51,28 +77,7 @@ export function OppBoard({ moduleKey }: { moduleKey: OppModuleKey }) {
       });
       if (!res.ok) throw new Error(`Error ${res.status}: ${res.statusText}`);
       const data = await res.json();
-      const normalized = data.map((opp: any) => ({
-        ...opp,
-        center_name: opp.center_name || `Centro ${opp.center_id}`,
-        email: opp.email || "-",
-        phone: opp.phone || "-",
-        segment: opp.segment || "-",
-        market: opp.market || "-",
-        trigger_details: opp.trigger_details || null,
-        hubspot_company_id: opp.hubspot_company_id || null,
-        hubspot_portal_id: opp.hubspot_portal_id || null,
-        hubspot_ui_domain: opp.hubspot_ui_domain || "app.hubspot.com",
-        hubspot_task_id: opp.hubspot_task_id || null,
-        upsell_object: opp.upsell_object || null,
-        upsell_owner_id: opp.upsell_owner_id || null,
-        upsell_owner_name: opp.upsell_owner_name || null,
-        avg_daily_60d: typeof opp.avg_daily_60d === "number" ? opp.avg_daily_60d : 0,
-        score: typeof opp.score === "number" ? opp.score : 0,
-        total_tests_60d: typeof opp.total_tests_60d === "number" ? opp.total_tests_60d : 0,
-        active_days_60d: typeof opp.active_days_60d === "number" ? opp.active_days_60d : 0,
-        detections: Array.isArray(opp.detections) ? opp.detections : [],
-        opportunity_kind: opp.opportunity_kind || 'upgrade',
-      }));
+      const normalized = data.map(normalizeOpportunity);
       setAllOpportunities(normalized);
     } catch (error: any) {
       console.error("Error fetching opportunities:", error);

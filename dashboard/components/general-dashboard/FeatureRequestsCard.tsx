@@ -1,7 +1,8 @@
 // components/Dashboards/FeatureRequestsCard.tsx
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -10,16 +11,20 @@ import {
   Info,
   RotateCcw,
   CheckSquare,
-  BellRing,
   ArrowUp,
   TrendingUp,
-  TrendingDown,
   Sparkles,
   ChevronLeft,
   ChevronRight,
   Brain,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ModalOpp } from "@/components/opp-dashboard/shared/ModalOpp";
+import { normalizeOpportunity } from "@/components/opp-dashboard/shared/OppBoard";
+import { getTrack } from "@/components/opp-dashboard/shared/PriorityBadge";
+import { caseOf, caseLabel } from "@/components/opp-dashboard/cases";
+import { SOURCE_CONFIGS } from "@/components/opp-dashboard/sources";
+import type { Opportunity } from "@/components/opp-dashboard/shared/types";
 
 // ---------- HELPERS ----------
 const featureLabels: Record<string, string> = {
@@ -57,68 +62,6 @@ const formatDate = (dateStr: string) => {
   return date.toLocaleDateString("es", { day: "numeric", month: "long", year: "numeric" });
 };
 
-// ---------- TYPEWRITER CON CURSOR MEJORADO ----------
-function TypewriterText({
-  text,
-  speed = 15,
-  isCompleted = false,
-  isActive = true,
-}: {
-  text: string;
-  speed?: number;
-  isCompleted?: boolean;
-  isActive?: boolean;
-}) {
-  const [currentIndex, setCurrentIndex] = useState(isCompleted ? text.length : 0);
-  const hasTyped = useRef(isCompleted);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
-
-  useEffect(() => {
-    if (!isActive) {
-      if (!isCompleted) {
-        setCurrentIndex(text.length);
-        hasTyped.current = true;
-      }
-      return;
-    }
-
-    if (isCompleted) {
-      setCurrentIndex(text.length);
-      hasTyped.current = true;
-      return;
-    }
-
-    setCurrentIndex(0);
-    hasTyped.current = false;
-    let current = 0;
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = setInterval(() => {
-      if (current < text.length) {
-        current++;
-        setCurrentIndex(current);
-      } else {
-        hasTyped.current = true;
-        if (timerRef.current) clearInterval(timerRef.current);
-      }
-    }, speed);
-
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [isActive, isCompleted, text, speed]);
-
-  const isFinished = currentIndex === text.length;
-
-  return (
-    <span className="relative">
-      {text.slice(0, currentIndex)}
-      {!isCompleted && !isFinished && isActive && (
-        <span className="absolute -right-1 top-0 inline-block w-[2px] h-[1.1em] bg-primary/70 animate-pulse" />
-      )}
-    </span>
-  );
-}
-
 // ---------- COMPONENTE PRINCIPAL ----------
 interface FeatureRequestsCardProps {
   requests?: any[];
@@ -130,7 +73,9 @@ export function FeatureRequestsCard({
   upsellOpportunities = [], // 👈 Cambio: ahora por defecto vacío
 }: FeatureRequestsCardProps) {
   const [localRequests, setLocalRequests] = useState(requests);
-  const [localOpportunities, setLocalOpportunities] = useState(upsellOpportunities);
+  const [localOpportunities, setLocalOpportunities] = useState<Opportunity[]>(upsellOpportunities.map(normalizeOpportunity));
+  // Oportunidad abierta en el modal (el mismo del tablero de oportunidades)
+  const [selectedOpp, setSelectedOpp] = useState<Opportunity | null>(null);
   const [isFlipped, setIsFlipped] = useState(false);
   const [currentPage, setCurrentPage] = useState<"upsells" | "features">("upsells");
 
@@ -150,7 +95,7 @@ export function FeatureRequestsCard({
 
   // Sincronizar con props
   useEffect(() => setLocalRequests(requests), [requests]);
-  useEffect(() => setLocalOpportunities(upsellOpportunities), [upsellOpportunities]);
+  useEffect(() => setLocalOpportunities(upsellOpportunities.map(normalizeOpportunity)), [upsellOpportunities]);
 
   // Handlers
   const handleCheckboxChange = async (id: number, checked: boolean) => {
@@ -170,27 +115,6 @@ export function FeatureRequestsCard({
     } catch (error) {
       console.error("❌ Falló la actualización en la BD. Revertiendo:", error);
       setLocalRequests(prev);
-    }
-  };
-
-  const handleOpportunityCheckboxChange = async (index: number, checked: boolean) => {
-    const newStatus = checked ? "completed" : "pending";
-    const prev = [...localOpportunities];
-    setLocalOpportunities((prev) =>
-      prev.map((opp, idx) => (idx === index ? { ...opp, status: newStatus } : opp))
-    );
-    try {
-      const SERVER_URL = process.env.NEXT_PUBLIC_SERVER_URL || "";
-      const opp = localOpportunities[index];
-      const res = await fetch(`${SERVER_URL}/api/commercial-opportunities/${opp.id || index}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: newStatus }),
-      });
-      if (!res.ok) throw new Error(`Error ${res.status}`);
-    } catch (error) {
-      console.error("❌ Falló la actualización de la oportunidad. Revertiendo:", error);
-      setLocalOpportunities(prev);
     }
   };
 
@@ -262,84 +186,46 @@ export function FeatureRequestsCard({
                   ) : (
                     localOpportunities.map((opp, idx) => {
                       const isCompleted = opp.status === "completed";
-                      const isActive = opp.status === "pending";
-                      const isUpsell = opp.type?.toLowerCase() === "upsell";
+                      const key = caseOf(opp);
+                      const { priority, reason } = getTrack(opp.trigger_details);
 
                       return (
                         <div
-                          key={opp.id || idx}
+                          key={opp.id}
                           className={`relative transition-all duration-300 ${
                             isCompleted ? "opacity-50" : "opacity-100"
                           } ${idx > 0 ? "pt-4 border-t border-gray-200/60 dark:border-gray-800/60" : ""}`}
                         >
                           <div className="flex items-start gap-3">
                             <div className="pt-1 shrink-0">
-                              {isActive ? (
-                                <div className="relative">
-                                  <ArrowUp
-                                    className={`h-5 w-5 ${
-                                      isUpsell ? "text-emerald-500" : "text-blue-500"
-                                    }`}
-                                    style={{ animation: "pulse 0.8s cubic-bezier(0.4, 0, 0.6, 1) infinite" }}
-                                  />
-                                  <span className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-emerald-400 animate-ping" />
-                                </div>
-                              ) : (
+                              {isCompleted ? (
                                 <CheckSquare className="h-5 w-5 text-green-600 dark:text-green-400" />
+                              ) : (
+                                <ArrowUp className="h-5 w-5 text-emerald-500" />
                               )}
                             </div>
 
-                            <div className="flex-1 space-y-2 min-w-0">
+                            <div className="flex-1 space-y-1.5 min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span
-                                  className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${
-                                    isUpsell
-                                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                                      : "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300"
-                                  }`}
-                                >
-                                  {isUpsell ? (
-                                    <TrendingUp className="h-3 w-3" />
-                                  ) : (
-                                    <TrendingDown className="h-3 w-3" />
-                                  )}
-                                  {opp.type || "oportunidad"}
-                                </span>
-                                <span className="text-sm font-bold text-gray-800 dark:text-gray-200">
-                                  {opp.product}
-                                </span>
+                                <span className="text-sm font-bold text-gray-800 dark:text-gray-200">{caseLabel(key)}</span>
+                                {priority && (
+                                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border border-border text-muted-foreground">
+                                    {priority}
+                                  </span>
+                                )}
                               </div>
-
-                              {opp.ai_justification && (
-                                <div className="relative bg-gradient-to-r from-primary/5 to-transparent pl-3 pr-2 py-1.5 rounded-md border-l-2 border-primary/40 shadow-sm">
-                                  <div className="absolute top-1 right-1 flex items-center gap-1 text-[9px] font-medium text-primary/60 bg-primary/5 px-1.5 py-0.5 rounded-full border border-primary/10">
-                                    <Brain className="h-3 w-3" />
-                                    IA
-                                  </div>
-                                  <p className="text-sm text-gray-900 dark:text-gray-100 font-medium leading-relaxed pr-12">
-                                    <TypewriterText
-                                      text={opp.ai_justification}
-                                      isCompleted={isCompleted}
-                                      isActive={currentPage === "upsells"}
-                                    />
-                                  </p>
-                                  <Sparkles className="absolute bottom-1 right-1 h-3 w-3 text-primary/20" />
-                                </div>
+                              {reason && <p className="text-sm text-muted-foreground leading-relaxed">{reason}</p>}
+                              {opp.ai_brief?.summary && (
+                                <p className="text-sm text-gray-900 dark:text-gray-100 leading-relaxed border-l-2 border-primary/40 pl-3">
+                                  <Brain className="inline h-3.5 w-3.5 mr-1 text-primary/60" aria-label="IA" />
+                                  {opp.ai_brief.summary}
+                                </p>
                               )}
+                              <Button variant="outline" size="sm" className="h-7 text-xs mt-1" onClick={() => setSelectedOpp(opp)}>
+                                Ver oportunidad
+                              </Button>
                             </div>
 
-                            <div className="flex flex-col items-end gap-1 shrink-0 pt-1">
-                              <Checkbox
-                                className="border-2 border-amber-500/60 dark:border-amber-400/60 data-[state=checked]:border-amber-600 data-[state=checked]:bg-amber-600 h-5 w-5 transition-colors"
-                                checked={isCompleted}
-                                onCheckedChange={(checked) =>
-                                  handleOpportunityCheckboxChange(idx, checked === true)
-                                }
-                              />
-                              <span className="text-[10px] font-medium text-muted-foreground">
-                                {isCompleted ? "Completada" : "Pendiente"}
-                              </span>
-                            </div>
                           </div>
                         </div>
                       );
@@ -454,37 +340,26 @@ export function FeatureRequestsCard({
                 <MessageSquare className="h-4 w-4 text-primary" /> ¿Qué es esto?
               </p>
               <p className="text-muted-foreground text-xs mt-1 leading-relaxed">
-                Registra las <strong>alertas inteligentes de venta</strong> generadas por IA y las
-                solicitudes de módulos bloqueados. Ayuda a identificar oportunidades de
-                <span className="text-emerald-600 font-medium"> upsell </span> y
-                <span className="text-blue-600 font-medium"> crossell</span>.
-              </p>
-            </div>
-
-            <div className="bg-white/60 dark:bg-gray-900/50 rounded-lg p-4 shadow-sm border border-gray-100 dark:border-gray-800">
-              <p className="font-semibold flex items-center gap-2 text-gray-800 dark:text-gray-200">
-                <CheckSquare className="h-4 w-4 text-primary" /> ¿Para qué sirve el checkbox?
-              </p>
-              <p className="text-muted-foreground text-xs mt-1 leading-relaxed">
-                Al marcar una petición u oportunidad, se guarda en base de datos como
-                <span className="font-medium text-green-600"> “Completada”</span>. Sirve para hacer
-                seguimiento de las gestiones ya tratadas por el equipo de Customer Success.
-              </p>
-            </div>
-
-            <div className="bg-white/60 dark:bg-gray-900/50 rounded-lg p-4 shadow-sm border border-gray-100 dark:border-gray-800">
-              <p className="font-semibold flex items-center gap-2 text-gray-800 dark:text-gray-200">
-                <Sparkles className="h-4 w-4 text-primary" /> Generación con IA
-              </p>
-              <p className="text-muted-foreground text-xs mt-1 leading-relaxed">
-                Los textos explicativos son generados por un modelo de lenguaje analizando el uso
-                real del centro. La justificación se muestra con un efecto <strong>typewriter</strong>{" "}
-                y un badge identificativo.
+                Las <strong>oportunidades</strong> que el sistema ha detectado en el centro (Ampliar plan, Uso alto,
+                Retención, Adopción, Revisar), con su motivo, y las solicitudes de módulos bloqueados.
               </p>
             </div>
           </CardContent>
         </Card>
       </div>
+
+      {/* En un portal a body: la tarjeta gira con transform (perspective/rotateY) y un "fixed" dentro de un elemento
+          transformado se queda del tamaño de la tarjeta en vez de ocupar la pantalla */}
+      {selectedOpp && SOURCE_CONFIGS[selectedOpp.product] &&
+        createPortal(
+          <ModalOpp
+            readOnly
+            config={SOURCE_CONFIGS[selectedOpp.product]}
+            opp={selectedOpp}
+            onClose={() => setSelectedOpp(null)}
+          />,
+          document.body
+        )}
     </div>
   );
 }

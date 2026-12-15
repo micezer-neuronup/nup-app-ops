@@ -18,8 +18,8 @@ import { AnimatePresence, animate, motion } from "framer-motion";
 import { SiteHeader } from "@/components/layout/site-header";
 import { cn } from "@/lib/utils";
 import {
-  annulSale, cancelTrial, fetchDealContext, submitAlta,
-  type AltaExtra, type AltaResponse, type CenterState, type DealContext, type Kind,
+  annulSale, cancelTrial, discardAlta, fetchDealContext, retryAlta, submitAlta,
+  type AltaExtra, type AltaResponse, type CenterState, type DealContext, type FailedAlta, type Kind,
 } from "@/lib/alta/api";
 import { isValidCif } from "@/lib/alta/cif";
 
@@ -71,28 +71,6 @@ function PctSelect({ value, options, onChange, disabled }: {
       <option value={0}>Sin dto.</option>
       {options.map(d => <option key={d} value={d}>{d} %</option>)}
     </select>
-  );
-}
-
-function Segmented<T extends string>({ value, options, onChange }: {
-  value: T; options: { value: T; label: string }[]; onChange: (v: T) => void;
-}) {
-  return (
-    <div className="inline-flex rounded-md border bg-card p-0.5">
-      {options.map(o => (
-        <button
-          key={o.value}
-          type="button"
-          onClick={() => onChange(o.value)}
-          className={cn(
-            "rounded px-4 py-1.5 text-sm font-medium transition-colors",
-            value === o.value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
   );
 }
 
@@ -174,17 +152,19 @@ function CountUp({ value }: { value: number }) {
 type QuoteLine = { key: string; name: string; detail?: string | null; base: number; pct: number; options: number[];
   onPct: (n: number) => void; disc: number; net: number; vat: number; total: number };
 
-function QuoteTable({ lines, totals, vatRate, editable, maxDiscount, countUp }: {
+function QuoteTable({ lines, totals, vatRate, editable, maxDiscount, countUp, large }: {
   lines: QuoteLine[]; totals: { net: number; vat: number; total: number }; vatRate: number; editable?: boolean; maxDiscount?: number;
   countUp?: boolean;  // los totales suben desde 0 (paso Confirmar)
+  large?: boolean;    // letra más grande (pantallas de solo lectura con espacio de sobra)
 }) {
   const money = (n: number) => (countUp ? <CountUp value={n} /> : eur(n));
+  const small = large ? "text-sm" : "text-xs";
   if (!lines.length) return <p className="text-sm text-muted-foreground">Elige un plan.</p>;
   return (
-    <div className="flex flex-col gap-2 text-sm">
+    <div className={cn("flex flex-col gap-2", large ? "text-base" : "text-sm")}>
       <table className="w-full">
         <thead>
-          <tr className="border-b text-left text-xs text-muted-foreground">
+          <tr className={cn("border-b text-left text-muted-foreground", small)}>
             <th className="pb-2 font-medium">Producto</th>
             <th className="pb-2 text-right font-medium">Precio</th>
             <th className="pb-2 text-right font-medium">Dto.</th>
@@ -198,12 +178,12 @@ function QuoteTable({ lines, totals, vatRate, editable, maxDiscount, countUp }: 
             <tr key={l.key} className="border-b align-middle last:border-0">
               <td className="py-1.5 pr-2 [@media(min-height:720px)]:py-2">
                 <span className="font-medium">{l.name}</span>
-                {l.detail && <span className="block text-xs text-muted-foreground">{l.detail}</span>}
+                {l.detail && <span className={cn("block text-muted-foreground", small)}>{l.detail}</span>}
               </td>
               <td className="py-2 text-right tabular-nums">{eur(l.base)}</td>
               <td className="py-2 pl-2 text-right tabular-nums">
                 {editable ? <PctSelect value={l.pct} options={l.options} onChange={l.onPct} />
-                  : l.pct ? <span>{l.pct} % <span className="block text-xs text-muted-foreground">−{eur(l.disc)}</span></span> : "—"}
+                  : l.pct ? <span>{l.pct} % <span className={cn("block text-muted-foreground", small)}>−{eur(l.disc)}</span></span> : "—"}
               </td>
               <td className="py-2 text-right tabular-nums">{eur(l.net)}</td>
               {!editable && <td className="py-2 text-right tabular-nums">{eur(l.vat)}</td>}
@@ -212,12 +192,12 @@ function QuoteTable({ lines, totals, vatRate, editable, maxDiscount, countUp }: 
           ))}
         </tbody>
       </table>
-      <dl className="ml-auto grid w-64 grid-cols-[1fr_auto] gap-x-4 gap-y-1 border-t pt-2">
+      <dl className={cn("ml-auto grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 border-t pt-2", large ? "w-80" : "w-64")}>
         <dt className="text-muted-foreground">Base imponible</dt><dd className="text-right tabular-nums">{money(totals.net)}</dd>
         <dt className="text-muted-foreground">IVA ({vatRate} %)</dt><dd className="text-right tabular-nums">{money(totals.vat)}</dd>
         <dt className="font-semibold">Total</dt><dd className="text-right font-semibold tabular-nums">{money(totals.total)}</dd>
       </dl>
-      <p className="text-xs text-muted-foreground [@media(max-height:600px)]:hidden">
+      <p className={cn("text-muted-foreground [@media(max-height:600px)]:hidden", small)}>
         Precios sin IVA{maxDiscount ? `; descuento por línea, máximo ${maxDiscount} %` : ""}. IVA según la provincia (0 % en Canarias, Ceuta y Melilla).
       </p>
     </div>
@@ -388,6 +368,101 @@ const daysLeft = (iso: string | null | undefined) =>
   iso ? Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000)) : null;
 
 // Lo que ya tiene el cliente: trial activo, link sin pagar, suscripción de pago o estado desconocido
+// ─── Envío que no se completó: reintentar con los mismos datos o empezar de nuevo ───
+function RetryView({ failed, busy, error, onRetry, onDiscard, contactName, contactEmail }: {
+  failed: FailedAlta; busy: boolean; error: string | null; onRetry: () => void; onDiscard: () => void;
+  contactName: string; contactEmail: string;
+}) {
+  const sale = failed.kind === "sale";
+  const s = failed.summary;
+  const info = (
+    <div className="flex flex-col items-center gap-4 text-center">
+      <span className="flex h-11 w-11 items-center justify-center rounded-full bg-destructive/10 text-destructive"><AlertTriangle className="h-5 w-5" /></span>
+      <div>
+        <h2 className="text-xl font-semibold tracking-tight">{sale ? "La venta no se llegó a generar" : "El trial no se llegó a crear"}</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          El envío del {fmtDate(failed.at)}{failed.seller_email ? ` (${failed.seller_email})` : ""} falló. Puedes reintentarlo con los mismos datos, sin volver a rellenar nada.
+        </p>
+      </div>
+      <p className="flex max-w-md items-start gap-2 text-left text-sm text-destructive"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{failed.error}</p>
+      {!sale && (
+        <dl className="grid w-full max-w-md grid-cols-[auto_1fr] gap-x-6 gap-y-2 rounded-xl border bg-card p-4 text-left text-sm">
+          <dt className="text-muted-foreground">Centro</dt><dd className="font-medium">{failed.center_name ?? "-"}</dd>
+          <dt className="text-muted-foreground">Usuario</dt><dd>{failed.user_email ?? "-"}</dd>
+          <dt className="text-muted-foreground">Plan</dt><dd>{failed.plan_name ?? "-"}</dd>
+          <dt className="text-muted-foreground">Días</dt><dd>{failed.trial_days ?? "-"}</dd>
+        </dl>
+      )}
+      <div className="flex flex-col items-center gap-2">
+        <div className="flex gap-2">
+          <Button disabled={busy} onClick={onRetry}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />} Reintentar
+          </Button>
+          <Button variant="outline" disabled={busy} onClick={onDiscard}>Empezar de nuevo</Button>
+        </div>
+        {error && error !== failed.error && <p className="flex max-w-md items-start gap-2 text-left text-sm text-destructive"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{error}</p>}
+        <HelpLink name={contactName} email={contactEmail} text="Si vuelve a fallar, avisa a Operaciones" />
+      </div>
+    </div>
+  );
+  if (!sale || !s) {
+    return (
+      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}
+        className="mx-auto flex h-full w-full max-w-3xl flex-col items-center justify-center py-2">{info}</motion.div>
+    );
+  }
+  return (
+    <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}
+      className="mx-auto grid h-full w-full max-w-6xl items-center gap-6 py-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+      {info}
+      <div className="rounded-xl border bg-card p-4 text-left">
+        <p className="mb-2 text-xs text-muted-foreground">{failed.center_name} · {failed.user_email}</p>
+        <QuoteTable vatRate={s.vat_rate} totals={s}
+          lines={s.lines.map((l, i) => ({
+            key: String(i), name: l.name, base: l.base, pct: l.discount_pct, options: [], onPct: () => {},
+            disc: Math.round((l.base - l.net) * 100) / 100, net: l.net, vat: l.vat, total: l.total,
+          }))} />
+      </div>
+    </motion.div>
+  );
+}
+
+// Cabecera de la factura de Stripe: número, estado y detalle del cobro
+const INVOICE_TONE: Record<string, string> = {
+  paid: "border-green-600/30 bg-green-600/10 text-green-700 dark:text-green-400",
+  open: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400",
+  uncollectible: "border-destructive/40 bg-destructive/10 text-destructive",
+  void: "border-border bg-muted text-muted-foreground",
+  draft: "border-border bg-muted text-muted-foreground",
+};
+function InvoiceHeader({ inv }: { inv: NonNullable<CenterState["subscriptions"][number]["invoice"]> }) {
+  const st = inv.status ?? "";
+  const facts: [string, string][] = [
+    ["Emitida", fmtDate(inv.date)],
+    st === "paid" ? ["Pagada el", fmtDate(inv.paid_at ?? null)] : ["Vence el", inv.due_date ? fmtDate(inv.due_date) : "—"],
+    ["Periodo", inv.period_start ? `${fmtDate(inv.period_start)} al ${fmtDate(inv.period_end ?? null)}` : "—"],
+    st === "paid" ? ["Cobrado", eur(inv.amount_paid ?? inv.total)] : ["Pendiente", eur(inv.amount_remaining ?? inv.total)],
+  ];
+  return (
+    <div className="mb-3 flex flex-col gap-3 border-b pb-3">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-lg font-semibold">Última factura{inv.number ? ` ${inv.number}` : ""}</h3>
+        {st && (
+          <span className={cn("rounded-full border px-3 py-1 text-sm font-medium", INVOICE_TONE[st] ?? INVOICE_TONE.draft)}>
+            {(INVOICE_STATES[st] ?? st).replace(/^./, ch => ch.toUpperCase())}
+          </span>
+        )}
+      </div>
+      {/* Cada dato en una sola línea (el periodo, "del … al …", no se parte) */}
+      <dl className="flex flex-wrap gap-x-8 gap-y-2">
+        {facts.map(([k, v]) => (
+          <div key={k} className="whitespace-nowrap"><dt className="text-sm text-muted-foreground">{k}</dt><dd className="text-base font-medium tabular-nums">{v}</dd></div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 function CenterStateView({ state, onAction, onRetry, onCopy, copied, linkRef, viewerEmail, ownerEmail, flash, sale, team }: {
   state: CenterState; onAction: (a: "cancel" | "annul") => void; onRetry: () => void;
   viewerEmail: string | null; ownerEmail: string | null; flash: AltaResponse | null; sale: DealContext["sale"]; team: boolean;
@@ -469,16 +544,16 @@ function CenterStateView({ state, onAction, onRetry, onCopy, copied, linkRef, vi
       <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}
         className="mx-auto grid h-full w-full max-w-6xl items-center gap-6 py-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
         <div className="flex flex-col items-center gap-4 text-center">
-          <span className={cn("flex h-11 w-11 items-center justify-center rounded-full", iconCls)}><Icon className="h-5 w-5" /></span>
+          <span className={cn("flex h-12 w-12 items-center justify-center rounded-full", iconCls)}><Icon className="h-6 w-6" /></span>
           <div>
-            <h2 className="text-xl font-semibold tracking-tight">{head.title}</h2>
-            <p className="mt-1 text-sm text-muted-foreground">{head.text}</p>
+            <h2 className="text-2xl font-semibold tracking-tight">{head.title}</h2>
+            <p className="mt-1.5 text-base text-muted-foreground">{head.text}</p>
           </div>
-          <ul className="flex w-full max-w-md flex-col gap-2 text-left text-sm">
+          <ul className="flex w-full max-w-md flex-col gap-2 text-left text-base">
             {paid.map((s, i) => (
-              <li key={s.id ?? i} className="rounded-xl border bg-card px-5 py-2.5">
+              <li key={s.id ?? i} className="rounded-xl border bg-card px-5 py-3">
                 <span className="font-medium">{s.products.join(", ") || "Suscripción"}</span>
-                <span className="block text-xs text-muted-foreground">
+                <span className="block text-sm text-muted-foreground">
                   Stripe · desde {fmtDate(s.start)}{s.end ? ` · renueva el ${fmtDate(s.end)}` : ""}
                 </span>
               </li>
@@ -488,12 +563,9 @@ function CenterStateView({ state, onAction, onRetry, onCopy, copied, linkRef, vi
         </div>
         <div className="flex flex-col gap-3">
           {invoiced.slice(0, 2).map((s, i) => (
-            <div key={s.id ?? i} className="rounded-xl border bg-card p-4 text-left">
-              <p className="mb-2 text-xs text-muted-foreground">
-                Última factura{s.invoice!.number ? ` ${s.invoice!.number}` : ""} · {fmtDate(s.invoice!.date)}
-                {s.invoice!.status && ` · ${INVOICE_STATES[s.invoice!.status] ?? s.invoice!.status}`}
-              </p>
-              <QuoteTable vatRate={s.invoice!.vat_rate} totals={s.invoice!}
+            <div key={s.id ?? i} className="rounded-xl border bg-card p-5 text-left">
+              <InvoiceHeader inv={s.invoice!} />
+              <QuoteTable large vatRate={s.invoice!.vat_rate} totals={s.invoice!}
                 lines={s.invoice!.lines.map((l, j) => ({
                   key: String(j), name: l.name, base: l.base, pct: l.discount_pct, options: [], onPct: () => {},
                   disc: Math.round((l.base - l.net) * 100) / 100, net: l.net, vat: l.vat, total: l.total,
@@ -644,6 +716,10 @@ export function AltaPanel() {
   const [staleOpen, setStaleOpen] = useState(false);
   // Confirmación tras cancelar el trial o anular el link
   const [actionDone, setActionDone] = useState<null | "cancel" | "annul">(null);
+  // Reintentar un envío fallido (guardado en el backend con los datos del panel)
+  const [retryBusy, setRetryBusy] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const [discardConfirm, setDiscardConfirm] = useState(false);
   const onStale = () => {
     setAction(null); setConfirmOpen(false); setFlash(null);
     setStep(0); setSub(0);
@@ -665,7 +741,7 @@ export function AltaPanel() {
         if (first) {
           setTrialDays(c.catalog.trial.default_days);
           // Abre en la pestaña que tiene sentido: si no se puede crear trial y sí vender, en Venta
-          const trialOk = c.trial.allowed && !c.existing_center_id;
+          const trialOk = c.trial.allowed && c.center_state.status !== "previous";
           setKind(!trialOk && c.sale.allowed ? "sale" : "trial");
         }
       })
@@ -772,8 +848,9 @@ export function AltaPanel() {
   const sellerEmail = (ctx.seller_picker && seller) || ctx.owner_email;
   // Lo que impide cada tipo de alta (sin contar compañía/contacto, que bloquean los dos)
   const kindReason = (k: Kind): string | null => k === "trial"
-    ? (ctx.existing_center_id
-      ? `La compañía ya tiene centro en NeuronUP (${ctx.existing_center_id}): no se puede crear otro trial. Si lo necesita, consulta con Operaciones.`
+    // Con centro existente, solo si nunca tuvo trial ni suscripción (lo decide el estado del centro)
+    ? (ctx.center_state.status === "previous"
+      ? "Este centro ya tuvo un trial o una suscripción: hazle una demo. Si necesita un trial, contacta con administración."
       : !ctx.trial.allowed
       // Solo en una etapa anterior a "Trial": así se llevan bien los estados en HubSpot
       // (la protección real son los datos: centro, trial activo, suscripción…)
@@ -841,6 +918,8 @@ export function AltaPanel() {
     if (step < 2 && csub > 0) return setSub(csub - 1);
     if (step === 2) { setSub(pages.length - 1); return setStep(1); }
     if (step === 1) { setSub(clientPages.length - 1); return setStep(0); }
+    // Desde la primera pantalla, vuelve a "¿Qué quieres hacer?" (para cambiar entre trial y venta)
+    setKindChosen(false);
   };
   // Círculos de la cabecera: hacia atrás siempre; hacia delante solo a un paso ya visitado
   // (con Siguiente) y con todo lo obligatorio de los pasos anteriores rellenado
@@ -886,7 +965,41 @@ export function AltaPanel() {
   // Estado del cliente: si ya tiene trial, link pendiente o suscripción, se muestra eso y no el formulario
   const cs = ctx.center_state;
   const stateView = !result && ["trial", "pending_link", "paid", "processing", "manual", "unknown"].includes(cs.status);
-  const showWizard = !result && !stateView;
+  // Un envío anterior falló: se ofrece reintentarlo antes de dejar rellenar otro
+  const failed = !result && !stateView ? ctx.failed?.[0] : undefined;
+  const showWizard = !result && !stateView && !failed;
+  const onRetryFailed = async () => {
+    if (!failed) return;
+    setRetryBusy(true);
+    setRetryError(null);
+    try {
+      const res = await retryAlta(ctx.deal_id, failed.kind, ctx.selected_company_id, ctx.selected_contact_id, viewerEmail);
+      setKind(failed.kind);
+      setFlash(res);
+      setReload(r => r + 1);
+    } catch (e: any) {
+      if (e.status === 409) onStale();
+      else { setRetryError(e.message); setReload(r => r + 1); }
+    } finally {
+      setRetryBusy(false);
+    }
+  };
+  const onDiscardFailed = async () => {
+    if (!failed) return;
+    setRetryBusy(true);
+    setRetryError(null);
+    setDiscardConfirm(false);
+    try {
+      await discardAlta(ctx.deal_id, failed.kind, ctx.selected_company_id, ctx.selected_contact_id, viewerEmail);
+      setKind(failed.kind);
+      setStep(0); setSub(0); setDir(1); setKindChosen(false);
+      setReload(r => r + 1);
+    } catch (e: any) {
+      setRetryError(e.message);
+    } finally {
+      setRetryBusy(false);
+    }
+  };
   const runAction = async () => {
     if (!action) return;
     setActionBusy(true);
@@ -942,11 +1055,11 @@ export function AltaPanel() {
 
   return (
     <div className="relative flex h-screen flex-col overflow-hidden bg-background">
-      {(loadingCtx || submitting || actionBusy) && (
+      {(loadingCtx || submitting || actionBusy || retryBusy) && (
         <div className="absolute inset-0 z-[80] flex flex-col items-center justify-center gap-3 bg-background/70 backdrop-blur-[1px]">
           <Loader2 className="h-10 w-10 animate-spin text-primary" />
           <p className="text-sm font-medium text-muted-foreground">
-            {submitting ? (kind === "trial" ? "Creando el trial…" : "Generando el link de pago…")
+            {submitting || retryBusy ? ((retryBusy ? failed?.kind : kind) === "trial" ? "Creando el trial…" : "Generando el link de pago…")
               : actionBusy ? (action === "cancel" ? "Cancelando el trial…" : "Anulando el link…") : "Cargando…"}
           </p>
         </div>
@@ -990,6 +1103,24 @@ export function AltaPanel() {
               {actionBusy && <Loader2 className="h-4 w-4 animate-spin" />}
               {action === "cancel" ? "Sí, cancelar el trial" : "Sí, anular el link"}
             </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={discardConfirm} onOpenChange={o => !o && !retryBusy && setDiscardConfirm(false)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>¿Empezar de nuevo?</AlertDialogTitle>
+            <AlertDialogDescription className="text-sm text-foreground">
+              Se borrará lo que se había seleccionado en el envío anterior ({failed?.kind === "sale" ? "datos del cliente, productos y descuentos" : "datos del cliente, plan y días"}) y tendrás que rellenarlo otra vez.
+              <span className="mt-2 block">
+                Hazlo solo si {failed?.kind === "sale" ? "la cotización que rellenaste está mal" : "lo que rellenaste está mal"}. Si estaba bien, pulsa
+                «Reintentar»; si sigue fallando, inténtalo más tarde: lo seleccionado se mantiene guardado.
+              </span>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={retryBusy}>No, volver</AlertDialogCancel>
+            <Button variant="destructive" disabled={retryBusy} onClick={onDiscardFailed}>Sí, empezar de nuevo</Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -1150,10 +1281,7 @@ export function AltaPanel() {
                 <ShieldCheck className="h-3.5 w-3.5" /> Acceso total
               </span>
             )}
-            {showWizard && (
-              <Segmented<Kind> value={kind} onChange={k => { setKind(k); setKindChosen(true); if (step === 1) { setDir(-1); setSub(0); } }}
-                options={[{ value: "trial", label: "Trial" }, { value: "sale", label: "Venta" }]} />
-            )}
+            {/* Sin selector Trial/Venta aquí: se elige en "¿Qué quieres hacer?", que comprueba si se puede */}
             <SiteHeader />
           </div>
         </div>
@@ -1167,6 +1295,12 @@ export function AltaPanel() {
             <CenterStateView state={cs} onAction={a => { setActionError(null); setAction(a); }}
               viewerEmail={viewerEmail} ownerEmail={ctx.owner_email} flash={flash} sale={ctx.sale} team={ctx.seller_picker}
               onRetry={() => setReload(r => r + 1)} onCopy={copyLink} copied={copied} linkRef={linkRef} />
+          )}
+
+          {/* ─── Envío anterior fallido: reintentar sin rellenar nada ─── */}
+          {failed && (
+            <RetryView failed={failed} busy={retryBusy} error={retryError} onRetry={onRetryFailed} onDiscard={() => setDiscardConfirm(true)}
+              contactName={cs.contact_name} contactEmail={cs.contact_email} />
           )}
 
           {/* Pantalla inicial: ¿trial o venta? (la pestaña de la cabecera sigue sirviendo para cambiar) */}
@@ -1186,7 +1320,7 @@ export function AltaPanel() {
                     return (
                       <div key={k} className="flex flex-col gap-2">
                         <button type="button" disabled={!!why}
-                          onClick={() => { setKind(k); setDir(1); setKindChosen(true); }}
+                          onClick={() => { if (k !== kind) { setStep(0); setSub(0); setVisited(0); } setKind(k); setDir(1); setKindChosen(true); }}
                           className={cn("flex min-h-36 flex-col items-center justify-center gap-2 rounded-2xl border bg-card px-6 py-6 text-center transition-all duration-200 [@media(max-height:600px)]:min-h-28",
                             why ? "cursor-not-allowed opacity-50" : "hover:-translate-y-0.5 hover:border-primary hover:shadow-md")}>
                           {k === "trial" ? <FlaskConical className="h-8 w-8 text-primary" /> : <Link2 className="h-8 w-8 text-primary" />}
@@ -1480,7 +1614,7 @@ export function AltaPanel() {
         {/* ─── Navegación ─── */}
         {showWizard && kindChosen && (
           <footer className="flex items-center justify-between gap-4 border-t pt-4 [@media(max-height:600px)]:pt-2">
-            <Button variant="outline" size="lg" disabled={(step === 0 && csub === 0) || submitting} onClick={onBack}>
+            <Button variant="outline" size="lg" disabled={submitting} onClick={onBack}>
               <ArrowLeft className="h-4 w-4" /> Atrás
             </Button>
             {/* Antes de generar el link: revisar contra la cotización firmada (junto al botón) */}

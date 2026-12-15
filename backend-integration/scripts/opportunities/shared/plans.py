@@ -166,12 +166,20 @@ def recommend_offer(plan, professionals=None, uses_activities=False, uses_tests=
         if n:
             reasons.append(f"{n} profesionales")
     elif generation == 'legacy':
-        target = team_tier(n) or ('pro' if 'extra_employee' in plan["features"] else None)
-        if not target:
+        # ── The tier is the higher of what the team needs and what the legacy plan already includes: a legacy plan with
+        # ──   several professionals (employee_4, extra_employee) is never offered Professional Pro, which is for one,
+        # ──   even if Amplitude counts fewer professionals (03/12/2026).
+        team = team_tier(n)
+        floor = 'pro' if {'employee_4', 'extra_employee'} & set(plan["features"]) else None
+        options = [t for t in (team, floor) if t]
+        if not options:
             return None, []
+        target = max(options, key=TIER_RANK.get)
         reasons.insert(0, "Plan legacy: al renovar tiene que pasar a un plan nuevo")
         if n:
             reasons.append(f"{n} profesionales")
+        if floor and TIER_RANK[floor] > TIER_RANK.get(team, 0):
+            reasons.append("Su plan ya incluye varios profesionales")
     else:
         tier = plan["tier"]
         target = tier

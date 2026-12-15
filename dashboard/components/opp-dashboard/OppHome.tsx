@@ -7,7 +7,7 @@ import { ResponsiveContainer, AreaChart, Area, Tooltip } from "recharts";
 import { ArrowRight, Hourglass, Inbox, Layers, Sparkles, UserCheck, CheckCircle2, Trophy, ArrowUpCircle, type LucideIcon } from "lucide-react";
 import { planOf } from "./shared/PlanInfo";
 import { parseTrigger } from "./shared/types";
-import { isManaged } from "./cases";
+import { isManaged, isAssigned } from "./cases";
 import { OPP_MODULES, type OppModule } from "./modules";
 import { OppHeader } from "./shared/OppHeader";
 import type { ModuleConfig } from "./shared/moduleConfig";
@@ -217,12 +217,12 @@ interface Overview {
 
 function overviewOf(all: any[]): Overview {
   const now = Date.now();
-  const pending = all.filter((o) => o.status === "pending" && !o.upsell_object);
+  const pending = all.filter((o) => o.status === "pending" && !isAssigned(o));
   return {
     pending: pending.length,
     new7d: all.filter((o) => o.status !== "converted" && createdWithin(o, 7, now)).length,
     withOffer: pending.filter((o) => planOf(parseTrigger(o.trigger_details))?.offer).length,
-    assigned: all.filter((o) => !!o.upsell_object).length,
+    assigned: all.filter(isAssigned).length,
     reviewed: all.filter((o) => o.status === "completed" && !o.upsell_object).length,
     converted: all.filter((o) => o.status === "converted").length,
   };

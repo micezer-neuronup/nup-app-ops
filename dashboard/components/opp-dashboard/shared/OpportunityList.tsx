@@ -8,6 +8,7 @@ import { PriorityBadge, checkReasons, REASON_META } from "./PriorityBadge";
 import { HubSpotIcon } from "./HubSpotIcon";
 import { Tag } from "./Tag";
 import { planOf, planLine } from "./PlanInfo";
+import { followupLine } from "./Followup";
 import { parseTrigger, type Opportunity } from "./types";
 import type { ListColumn, ModuleMetric } from "./moduleConfig";
 
@@ -205,9 +206,12 @@ export function OpportunityList({
               const recent = isRecent(opp);
               const completed = opp.status === "completed";
               const plan = planLine(planOf(parseTrigger(opp.trigger_details)));
-              const assigned = opp.upsell_object
-                ? `Asignada · ${opp.upsell_object}${opp.upsell_owner_name ? ` · ${opp.upsell_owner_name}` : ""}`
-                : null;
+              // Repartida a CS: owner y seguimiento primero (si no, se corta al final de la línea); asignada a mano: objeto y owner
+              const assigned = opp.assignment
+                ? `Tarea de ${opp.assignment.owner_name || "CS"}: ${followupLine(opp.assignment)}`
+                : opp.upsell_object
+                  ? `Asignada · ${opp.upsell_object}${opp.upsell_owner_name ? ` · ${opp.upsell_owner_name}` : ""}`
+                  : null;
               const subline = [assigned, plan].filter(Boolean).join(" · ");
               return (
                 <li

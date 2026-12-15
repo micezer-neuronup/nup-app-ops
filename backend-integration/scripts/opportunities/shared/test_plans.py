@@ -56,6 +56,8 @@ check(recommend_offer(legacy_rehab, 1)[0], 'NeuronUP Rehab Professional Pro', "l
 check(recommend_offer(legacy_rehab, 3, uses_tests=True)[0], 'NeuronUP Pro', "legacy rehab que usa tests, equipo")
 check(recommend_offer(legacy_rehab, None)[0], None, "legacy sin equipo conocido")
 check(recommend_offer(plan({'activity_all', 'extra_employee'}), None)[0], 'NeuronUP Rehab Pro', "legacy con extra_employee")
+check(recommend_offer(plan({'activity_all', 'extra_employee'}), 1)[0], 'NeuronUP Rehab Pro', "legacy con extra_employee y 1 profesional: nunca menos de lo que tiene")
+check(recommend_offer(plan({'activity_all', 'employee_4'}, catalogue='legacy'), 6)[0], 'NeuronUP Enterprise', "legacy con varios profesionales y equipo grande")
 unknown_rehab = plan({'activity_all', 'statistic'})
 check(recommend_offer(unknown_rehab, 1, uses_tests=True)[0], 'NeuronUP Professional Pro', "sin identificar, usa tests, 1 prof.")
 check(recommend_offer(unknown_rehab, 1)[0], None, "sin identificar, 1 profesional: puede que ya lo tenga")
