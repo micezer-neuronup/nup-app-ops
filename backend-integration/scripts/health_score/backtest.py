@@ -13,6 +13,7 @@
 # ── are compared only on the moments with a profile, next to usage on that same subset.
 # ── Validation: 5 folds by centre (a centre is never in train and test at once: monthly centres repeat ~5 times) and a time split
 # ── (train on periods ending before --split, test on the rest).
+# ── At the end, "Modelo final": the weights of health_score/model.py (FEATURES), fitted on all the moments, ready to copy.
 # ── Run (container): python3 -u scripts/health_score/backtest.py [--split 2026-06-01]
 # ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 import os
@@ -25,8 +26,8 @@ from datetime import date
 from pathlib import Path
 from dotenv import load_dotenv
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'opportunities'))
-from retention.risk_model import profile_risk  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from health_score.model import usage_features, profile_logit, FEATURES as FINAL_FEATURES  # noqa: E402
 
 env_path = Path(__file__).resolve().parent.parent.parent / ".env.development"
 load_dotenv(dotenv_path=env_path)
@@ -119,17 +120,12 @@ def old_score(r):
 
 
 def features(r):
-    d60, d30, prev = r['days_60'], r['days_30'], r['days_prev_30']
-    f = {
-        'login_0': 1.0 if d60 == 0 else 0.0,
-        'login_1_5': 1.0 if 1 <= d60 <= 5 else 0.0,
-        'login_6_15': 1.0 if 6 <= d60 <= 15 else 0.0,
-        'trend_falls': 1.0 if prev > 0 and d30 <= prev * 0.5 else 0.0,
-        'trend_starts': 1.0 if prev == 0 and d30 > 0 else 0.0,
+    f = usage_features(r['days_60'], r['days_30'], r['days_prev_30'])
+    f.update({
         'breadth': float((r['activities'] > 0) + (r['sessions'] > 0) + (r['tests'] > 0) + (r['reports'] > 0)),
         'old_score': float(old_score(r)),
         'profile_logit': None,
-    }
+    })
     if r['has_profile']:
         profile = {
             'subscription_kind': 'backend',  # invoiced in Zoho at the moment: manual
@@ -137,8 +133,7 @@ def features(r):
             'num_employees': r['num_employees'], 'center_type': r['center_type'],
             'first_subscription_created_at': r['first_subscription_created_at'],
         }
-        p = profile_risk(profile, today=r['moment'])['prob']
-        f['profile_logit'] = math.log(p / (1 - p))
+        f['profile_logit'] = profile_logit(profile, r['moment'])
     return f
 
 
@@ -312,6 +307,32 @@ def report(label, rows, split):
         print(f"   {d + 1:<7}{len(idx):>9}{pred:>12.1f}{real:>9.1f}")
 
 
+# ────── Final model: the weights health_score/model.py uses (copy the printed block into its COEFFICIENTS) ─────────────────────
+def final_model(rows):
+    groups = {
+        'anual': [r for r in rows if r['period'] == 'anual' and r['f']['profile_logit'] is not None],
+        'anual_sin_perfil': [r for r in rows if r['period'] == 'anual'],
+        'mensual': [r for r in rows if r['period'] == 'mensual'],
+    }
+    print("\n══ Modelo final (health_score/model.py)")
+    print(f"   {'modelo':<18}{'momentos':>9}{'perdidos':>9}{'AUC CV':>8}")
+    coefficients = {}
+    for name, subset in groups.items():
+        cols = FINAL_FEATURES[name]
+        cv = auc(out_of_fold(subset, cols), [r['y'] for r in subset])
+        print(f"   {name:<18}{len(subset):>9}{sum(r['y'] for r in subset):>9}{fmt(cv):>8}")
+        beta = fit(matrix(subset, cols), [r['y'] for r in subset])
+        coefficients[name] = dict(zip(['intercept'] + cols, [round(b, 4) for b in beta]))
+    print("\n   Copiar en health_score/model.py:")
+    print("COEFFICIENTS = {")
+    for name, c in coefficients.items():
+        print(f"    '{name}': {{")
+        for k, v in c.items():
+            print(f"        '{k}': {v},")
+        print("    },")
+    print("}")
+
+
 def main():
     ap = argparse.ArgumentParser(description='Backtest del health score (solo lectura)')
     ap.add_argument('--split', default='2026-06-01', help='fecha de fin de periodo para la partición temporal')
@@ -343,6 +364,8 @@ def main():
     for period in PERIODS:
         subset = rows if period == 'todos' else [r for r in rows if r['period'] == period]
         report(period, subset, split)
+
+    final_model(rows)
 
 
 if __name__ == '__main__':

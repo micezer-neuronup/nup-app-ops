@@ -4,11 +4,16 @@ import psycopg2
 from datetime import datetime, timedelta
 from zipfile import ZipFile
 from pathlib import Path
-from psycopg2.extras import execute_values
+from psycopg2.extras import execute_values, RealDictCursor
 import requests
 from requests.auth import HTTPBasicAuth
 import gzip
 from dotenv import load_dotenv
+import sys
+
+# ── The health score model lives in scripts/health_score (it imports scripts/opportunities/retention/risk_model.py itself).
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from health_score.model import compute_health_scores, MODEL_VERSION as HEALTH_MODEL_VERSION  # noqa: E402
 
 
 # ────── Initialization: Env ──────────────────────────────────
@@ -329,28 +334,20 @@ def sync_hubspot_metrics(cursor, end_str):
     
     # La fecha de referencia es el final del día que estamos procesando
     ref_date = datetime.strptime(end_str, "%Y%m%dT%H").date()
-    start_30d = ref_date - timedelta(days=30)
-    
-    # 1. Recuperamos métricas de los últimos 30 días (Ignoramos asignadas, usamos started y finished)
-    
 
-
-    # Consulta optimizada con filtro de estado
-    cursor.execute("""
-    SELECT 
-        ds.center_id,  -- Mantenemos ds.center_id para que el resto del bucle for no rompa
-        COUNT(DISTINCT CASE WHEN ds.total_logins > 0 THEN ds.stat_date END) as active_days,
-        SUM(ds.sessions_started) as sum_started,
-        SUM(ds.sessions_finished) as sum_finished,
-        MAX(ds.stat_date) FILTER (WHERE ds.total_logins > 0) as last_login_date
-    FROM daily_stats ds
-    JOIN subscriptions s ON ds.center_id = s.nup_center_id  -- Unido por nup_center_id
-    WHERE ds.stat_date > %s AND ds.stat_date <= %s
-      AND s.current_state IN ('active', 'trial', 'past_due')
-    GROUP BY ds.center_id;  -- Agrupamos por la misma columna del SELECT
-""", (start_30d, ref_date))
-    
-    stats_rows = cursor.fetchall()
+    # ── 1. Health score (model of 2026-12, scripts/health_score/model.py and HEALTH_SCORE.md): percentile of the risk inside its
+    # ── type (annual / monthly) for every centre with a live paid subscription; trials get None (the field is emptied).
+    # ── If it fails (e.g. no coefficients yet), nothing is sent: better the previous values than wrong ones.
+    try:
+        with cursor.connection.cursor(cursor_factory=RealDictCursor) as dict_cursor:
+            scores, summary = compute_health_scores(dict_cursor, ref_date)
+    except Exception as e:
+        if cursor.connection.get_transaction_status() == psycopg2.extensions.TRANSACTION_STATUS_INERROR:
+            cursor.connection.rollback()
+        print(f"[ERROR] [HUBSPOT] Health score no calculado, no se envía nada a HubSpot: {e}", flush=True)
+        return
+    print(f"[INFO] [HUBSPOT] Health score {HEALTH_MODEL_VERSION} | anual={summary['anual']} | mensual={summary['mensual']} "
+          f"| trial (vacío)={summary['trial']}", flush=True)
 
     # 2. Mapeo de Feature Requests PENDIENTES totales (Para el check booleano)
     cursor.execute("""
@@ -383,33 +380,7 @@ def sync_hubspot_metrics(cursor, end_str):
     not_found_count = 0
 
     # --- BUCLE DE PROCESAMIENTO POR CENTRO ---
-    for row in stats_rows:
-        center_id, active_days, sum_started, sum_finished, last_login = row
-        
-        # Paracaídas para valores nulos de la BD
-        active_days = active_days or 0
-        sum_started = sum_started or 0
-        sum_finished = sum_finished or 0
-
-        # =========================================================
-        # 🟢 CÁLCULO DEL HEALTH SCORE (MODELO 50/50)
-        # =========================================================
-        
-        # Pilar 1: Frecuencia (Max 50 pts) -> Objetivo: 15 días activos al mes
-        freq_score = min(50, (active_days / 10.0) * 50)
-        
-        # Pilar 2: Adopción (Max 50 pts) -> Objetivo: Terminar el 80% (0.8) de lo empezado
-        if sum_started > 0:
-            completion_rate = sum_finished / sum_started
-            adopt_score = min(50, (completion_rate / 0.8) * 50)
-        else:
-            adopt_score = 0
-            
-        # Puntuación final integrada
-        health_score = round(freq_score + adopt_score)
-
-        # ── churn_risk removed on 2026-12-15: the 2026-12 audit (server/db/audits/2026-12_health_score_checks.sql)
-        # ── showed it labelled "bajo" the centres that churn most (< 5 login days). No longer computed or sent.
+    for center_id, health_score in scores.items():
 
         # =========================================================
         # 🔵 ASIGNACIÓN DE FEATURES (HISTÓRICO VS NUEVA)
@@ -424,7 +395,7 @@ def sync_hubspot_metrics(cursor, end_str):
         
         payload = {
             "properties": {
-                "health_score": str(health_score),
+                "health_score": "" if health_score is None else str(health_score),
                 "pending_feature": str(has_pending).lower(),
                 "latest_requested_feature": latest_feature
             }
@@ -513,7 +484,7 @@ if __name__ == "__main__":
 
         # === 🚀 EJECUTAMOS DIRECTAMENTE LA LLAMADA A HUBSPOT ===
         # Le pasamos "20260616T00" para que use el día de hoy como fecha de referencia
-        # y calcule los últimos 30 días hacia atrás en la base de datos.
+        # y calcule los últimos 60 días hacia atrás en la base de datos (health score, ver HEALTH_SCORE.md).
         sync_hubspot_metrics(cursor, last_start_str)
 
         conn.commit()

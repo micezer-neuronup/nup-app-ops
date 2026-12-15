@@ -31,7 +31,7 @@ interface CenterInfoCardProps {
   numPatients?: string | number;
   numEmployees?: string | number;
   market?: string | number;
-  healthScore?: number;
+  healthScore?: number | string;
 }
 
 const specialtyLabels: Record<string, string> = {
@@ -115,7 +115,7 @@ export function CenterInfoCard({
   numPatients,
   numEmployees,
   market,
-  healthScore = 85,
+  healthScore,
 }: CenterInfoCardProps) {
   const formattedSpecialty = specialty && specialtyLabels[specialty] 
     ? specialtyLabels[specialty] 
@@ -123,9 +123,14 @@ export function CenterInfoCard({
 
 
    // Función para el color del badge de Health Score
-  const getHealthBadgeColor = (score: number) => {
-    if (score >= 80) return "bg-emerald-100 text-emerald-800 border-emerald-200";
-    if (score >= 50) return "bg-amber-100 text-amber-800 border-amber-200";
+  // ── Health score = percentil dentro de su tipo (anual / mensual): % de centros de su tipo con más riesgo (HEALTH_SCORE.md).
+  // ── Vacío en los trials y en los centros sin suscripción de pago viva.
+  const score = healthScore === undefined || healthScore === null || healthScore === "" ? NaN : Number(healthScore);
+  const hasScore = Number.isFinite(score);
+  const getHealthBadgeColor = (value: number) => {
+    if (!hasScore) return "bg-secondary text-muted-foreground border-border";
+    if (value >= 50) return "bg-emerald-100 text-emerald-800 border-emerald-200";
+    if (value >= 20) return "bg-amber-100 text-amber-800 border-amber-200";
     return "bg-rose-100 text-rose-800 border-rose-200";
   };
 
@@ -152,8 +157,11 @@ export function CenterInfoCard({
     <Activity className="h-4 w-4 text-muted-foreground shrink-0" />
     <span className="text-sm font-medium text-muted-foreground shrink-0">Health Score</span>
   </div>
-  <span className={`text-sm font-semibold px-2.5 py-0.5 rounded-full ${getHealthBadgeColor(healthScore)}`}>
-    {healthScore}%
+  <span
+    title="Percentil dentro de su tipo de cliente (anual o mensual): 0 = de los que más riesgo tienen de no renovar, 100 = de los más sanos"
+    className={`text-sm font-semibold px-2.5 py-0.5 rounded-full ${getHealthBadgeColor(score)}`}
+  >
+    {hasScore ? `${score} / 100` : "—"}
   </span>
         </div>
       </CardContent>
