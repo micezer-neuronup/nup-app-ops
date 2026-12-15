@@ -202,7 +202,7 @@ DB_HOST=localhost ../venv/bin/python sessions/sessions_detector.py --dry-run    
 - Comprobación previa (solo lectura): `server/db/audits/2026-11_retention_checks.sql` (histórico de `daily_stats`, cobertura del perfil y si el uso antes de renovar predice la no renovación, según las facturas).
 
 ### Health score
-Todo en `HEALTH_SCORE.md` (raíz): cálculo actual (`daily_events.py`, `sync_hubspot_metrics`), `churn_risk` retirado el 15/12/2026, la auditoría `server/db/audits/2026-12_health_score_checks.sql`, el backtest `scripts/health_score/backtest.py` con sus resultados en prod y la propuesta del nuevo score. Si algo cambia, actualizarlo allí.
+Todo en `HEALTH_SCORE.md` (raíz): cálculo actual (`daily_events.py`, `sync_hubspot_metrics`), `churn_risk` retirado el 15/12/2026, la auditoría `server/db/audits/2026-12_health_score_checks.sql`, el backtest `scripts/health_score/backtest.py` con sus resultados en prod y el score nuevo (`scripts/health_score/model.py`: percentil dentro de su tipo en `health_score`, motivos en `health_score_reasons`). Si algo cambia, actualizarlo allí.
 
 ### Dashboard (`dashboard/`)
 - **Rutas**:

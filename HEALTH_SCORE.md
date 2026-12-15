@@ -6,7 +6,7 @@ Qué es el health score de un centro, cómo se calcula hoy, qué se ha comprobad
 
 ### Dónde se calcula y a dónde va
 - **Cálculo:** `backend-integration/scripts/health_score/model.py` (`compute_health_scores`). Lo llama `sync_hubspot_metrics` de `scripts/amplitude/daily_events.py` en el cron diario de las 06:00, después de cargar `daily_stats`.
-- **Destino:** la misma propiedad de siempre, `health_score`, en la empresa de HubSpot (buscada por `nup_center_id`). Junto a ella van `pending_feature` (si tiene alguna feature request pendiente) y `latest_requested_feature` (la pedida en las últimas 24 h).
+- **Destino:** la misma propiedad de siempre, `health_score`, en la empresa de HubSpot (buscada por `nup_center_id`), y sus motivos en `health_score_reasons` ("Health score: motivos", texto, ver abajo). Junto a ella van `pending_feature` (si tiene alguna feature request pendiente) y `latest_requested_feature` (la pedida en las últimas 24 h).
 - **Dónde se ve:**
   - en la propiedad de la empresa en HubSpot;
   - en el dashboard general (iframe "ABRIR DASHBOARD"), tarjeta "Información del Centro", como "X / 100". Si el centro no tiene score, sale "—".
@@ -35,7 +35,22 @@ Qué es el health score de un centro, cómo se calcula hoy, qué se ha comprobad
 - Cerca de 100 es de los más sanos.
 - Ordena centros: no es una probabilidad. Un 50 anual y un 50 mensual no tienen el mismo riesgo.
 
-**Mientras `COEFFICIENTS` esté vacío,** el job no envía nada a HubSpot (ni el score ni las features) y deja un error en el log. Así no se escriben valores equivocados.
+**Motivos (`health_score_reasons`, `reasons_of` en `model.py`):** solo las señales que suben el riesgo en el modelo del centro (coeficiente positivo), separadas por " · ". Por ejemplo: "Solo 3 días con conexión en 60 días · Uso a la mitad o menos (1 día con conexión en 30 días, 4 en los 30 anteriores) · Perfil de riesgo alto: Primer año (3 a 12 meses), Fuera de España (resto de Europa)".
+- El perfil solo aparece en banda media o alta, con los factores del modelo V1.
+- Sin ninguna señal: "Sin señales de riesgo". En los trials se vacía.
+- La propiedad se crea con `server/scripts/hubspotHealthScoreProperties.js [--apply]`, que solo crea si falta. En el sandbox ya existe. **Tiene que existir en prod antes de desplegar el job:** si no, HubSpot rechaza el envío entero de cada centro.
+
+**Pesos:** salen del backtest en prod del 15/12/2026. AUC con validación cruzada: anual 0,702, anual sin perfil 0,622 y mensual 0,692.
+- En el modelo anual con perfil, 6-15 días con login pesa un poco **menos** que 16 o más (coeficiente -0,42). Es lo que dan los datos (868 momentos) y no sale como motivo.
+- Si el cálculo falla (por ejemplo, si `COEFFICIENTS` es `None`), el job no envía nada a HubSpot, ni el score ni las features, y deja un error en el log.
+
+**A mano:** `scripts/health_score/sync_hubspot.py [--dry-run]` calcula con el último día de `daily_stats` como referencia.
+- Con `--dry-run` no escribe nada: imprime los centros por tipo, la distribución del score y ejemplos de motivos.
+- Sin `--dry-run` envía exactamente lo mismo que el job.
+- Hace falta porque `daily_events.py` solo sincroniza cuando tiene días nuevos de Amplitude que procesar.
+```bash
+sudo docker exec server-michael python3 -u scripts/health_score/sync_hubspot.py --dry-run
+```
 
 ### Fórmula anterior (hasta el 15/12/2026)
 Se calculaba sobre los últimos 30 días, para los centros con suscripción `active`, `trial` o `past_due` y con algún registro de uso:
@@ -186,7 +201,7 @@ El grupo "todos" da 0,785 en uso. **No es una mejora real:** sale de la variable
 ## 4. Decisiones (15/12/2026) y pendientes
 - **Score:** percentil dentro de su tipo (anual o mensual). Se escribe en la propiedad actual `health_score`, no en una nueva.
 - **Stripe mensual:** usa los pesos mensuales, porque el backtest solo tenía manuales mensuales. Cuando haya datos de renovación de Stripe, habrá que validarlo.
+- **Motivos:** en la propiedad aparte `health_score_reasons`.
+- **Pesos:** en `model.py`, desde el backtest en prod del 15/12/2026.
 - **Pendiente:**
-  - **Pesos en `model.py`:** ejecutar el backtest en prod y copiar el bloque "Modelo final" en `COEFFICIENTS`.
-  - **Motivos del score** ("sin conexión en 60 días", "uso a la mitad", "perfil de riesgo: …"): todavía no se envían. Irían en una propiedad aparte o en el dashboard.
   - **Perfil con fecha** (un histórico de `center_profile`), para validar el riesgo de perfil tal y como era en cada momento.

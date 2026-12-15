@@ -340,7 +340,7 @@ def sync_hubspot_metrics(cursor, end_str):
     # ── If it fails (e.g. no coefficients yet), nothing is sent: better the previous values than wrong ones.
     try:
         with cursor.connection.cursor(cursor_factory=RealDictCursor) as dict_cursor:
-            scores, summary = compute_health_scores(dict_cursor, ref_date)
+            scores, summary = compute_health_scores(dict_cursor, ref_date)  # {center: {score, reasons}}
     except Exception as e:
         if cursor.connection.get_transaction_status() == psycopg2.extensions.TRANSACTION_STATUS_INERROR:
             cursor.connection.rollback()
@@ -380,7 +380,7 @@ def sync_hubspot_metrics(cursor, end_str):
     not_found_count = 0
 
     # --- BUCLE DE PROCESAMIENTO POR CENTRO ---
-    for center_id, health_score in scores.items():
+    for center_id, health in scores.items():
 
         # =========================================================
         # 🔵 ASIGNACIÓN DE FEATURES (HISTÓRICO VS NUEVA)
@@ -395,7 +395,8 @@ def sync_hubspot_metrics(cursor, end_str):
         
         payload = {
             "properties": {
-                "health_score": "" if health_score is None else str(health_score),
+                "health_score": "" if health['score'] is None else str(health['score']),
+                "health_score_reasons": health['reasons'] or "",
                 "pending_feature": str(has_pending).lower(),
                 "latest_requested_feature": latest_feature
             }
@@ -439,7 +440,7 @@ if __name__ == "__main__":
     # Catch-up: get_time_window gives one day at a time, so if a run failed (or the server was down) one run per day
     # would leave the data behind forever. We process every pending day in order, each one committed with its bookmark
     # (update_last_fetch_date), so a failure stops at that day and the next run starts from it. The HubSpot metrics
-    # (last 30 days) are synced once, at the end, with the last day processed.
+    # (health score, last 60 days: scripts/health_score) are synced once, at the end, with the last day processed.
     last_start_str = None
 
     try:
