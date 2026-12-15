@@ -46,6 +46,17 @@ const CustomCard = ({ context, actions }) => {
   );
 };
 
+// ── Response of our server as JSON. If something in between answers with an HTML page (proxy error, server restarting),
+// ── a readable error with the status instead of "Unexpected token '<'"
+const readJson = async (res) => {
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : {}; } catch { data = null; }
+  if (!data) throw new Error(`el servidor no ha respondido bien (error ${res.status}). Prueba de nuevo en un rato`);
+  if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  return data;
+};
+
 // ── Oportunidades pendientes del centro: caso, motivo, plan a ofrecer y botón al modal
 const Opportunities = ({ serverUrl, dashboardsUrl, objectId, objectTypeId, actions }) => {
   const [state, setState] = useState({ loading: true, error: null, items: [] });
@@ -61,8 +72,7 @@ const Opportunities = ({ serverUrl, dashboardsUrl, objectId, objectTypeId, actio
     hubspot
       .fetch(`${serverUrl}/api/hubspot/opportunities?objectId=${objectId}&objectTypeId=${objectTypeId}`, { timeout: 20000 })
       .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+        const data = await readJson(res);
         setState({ loading: false, error: null, items: data.opportunities || [] });
       })
       .catch((err) => setState({ loading: false, error: err.message, items: [] }));
@@ -84,8 +94,7 @@ const Opportunities = ({ serverUrl, dashboardsUrl, objectId, objectTypeId, actio
     hubspot
       .fetch(`${serverUrl}/api/hubspot/opportunities/${opp.id}/outcome`, { method: "POST", body: { outcome }, timeout: 20000 })
       .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+        const data = await readJson(res);
         setState((s) => ({ ...s, items: s.items.map((o) => (o.id === opp.id ? { ...o, assignment: data.assignment } : o)) }));
         setFeedback({ id: opp.id, ok: true, text: `Resultado guardado: ${data.assignment?.outcome_label || ""}` });
       })

@@ -27,10 +27,17 @@ function secret() {
   return process.env.HUBSPOT_APP_CLIENT_SECRET || '';
 }
 
-function signedUri(req) {
-  const origin = process.env.HUBSPOT_SIGNATURE_BASE_URL || `${req.protocol}://${req.get('host')}`;
+function signedUri(req, protocol = req.protocol) {
+  const origin = process.env.HUBSPOT_SIGNATURE_BASE_URL || `${protocol}://${req.get('host')}`;
   const uri = `${origin.replace(/\/$/, '')}${req.originalUrl}`.split('#')[0];
   return uri.replace(/%(3A|2F|3F|40|21|24|27|28|29|2A|2C|3B)/gi, (m) => DECODE[m.toUpperCase()]);
+}
+
+// ── URIs HubSpot may have signed. Behind a proxy that terminates TLS, Express sees http while HubSpot signed https: both are
+// ── tried (the protocol adds no security here, the secret does). HUBSPOT_SIGNATURE_BASE_URL, if set, is the only one.
+function candidateUris(req) {
+  if (process.env.HUBSPOT_SIGNATURE_BASE_URL) return [signedUri(req)];
+  return [...new Set([signedUri(req), signedUri(req, 'https'), signedUri(req, 'http')])];
 }
 
 function safeEqual(a, b) {
@@ -53,11 +60,14 @@ function verifyHubspotSignature(req, res, next) {
     return res.status(401).json({ error: 'Invalid signature' });
   }
   const body = req.rawBody ?? (req.body && Object.keys(req.body).length ? JSON.stringify(req.body) : '');
-  const expected = crypto.createHmac('sha256', secret())
-    .update(`${req.method}${signedUri(req)}${body}${timestamp}`)
-    .digest('base64');
-  if (!safeEqual(expected, signature)) {
-    log('WARN', 'HUBSPOT_CARD', 'Signature mismatch', { uri: signedUri(req) });
+  const uris = candidateUris(req);
+  const ok = uris.some((uri) => safeEqual(
+    crypto.createHmac('sha256', secret()).update(`${req.method}${uri}${body}${timestamp}`).digest('base64'),
+    signature));
+  if (!ok) {
+    // ── The URI without the query (it carries the viewer's email). Same path as SERVER_URL + /api/hubspot/... = wrong secret;
+    // ── different = the proxy changes the URL (set HUBSPOT_SIGNATURE_BASE_URL)
+    log('WARN', 'HUBSPOT_CARD', 'Signature mismatch', { uris: uris.map((u) => u.split('?')[0]).join(' | '), bodyLength: body.length });
     return res.status(401).json({ error: 'Invalid signature' });
   }
   next();
