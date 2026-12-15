@@ -114,6 +114,10 @@ WITH live AS (
   WHERE s.current_state IN ('active', 'past_due', 'trial') AND s.nup_center_id ~ '^[0-9]+$'
   GROUP BY 1
 ),
+first_start AS (
+  SELECT nup_center_id AS center_id, MIN(start_date)::date AS first_start
+  FROM core.subscriptions WHERE nup_center_id ~ '^[0-9]+$' GROUP BY 1
+),
 last_period AS (
   SELECT DISTINCT ON (v.nup_center_id) v.nup_center_id AS center_id, a.service_end - a.service_start AS days
   FROM billing.invoices v
@@ -134,12 +138,13 @@ usage AS (
   WHERE stat_date > %(ref)s::date - 60 AND stat_date <= %(ref)s::date
   GROUP BY 1
 )
-SELECT l.center_id, l.paid, l.stripe_year, l.stripe_month, l.manual, lp.days AS last_period_days,
+SELECT l.center_id, l.paid, l.stripe_year, l.stripe_month, l.manual, lp.days AS last_period_days, fs.first_start,
        COALESCE(u.days_60, 0) AS days_60, COALESCE(u.days_30, 0) AS days_30, COALESCE(u.days_prev_30, 0) AS days_prev_30,
        pr.center_id IS NOT NULL AS has_profile, pr.subscription_kind, pr.subscription_interval, pr.country_code,
        pr.parent_id, pr.num_employees, pr.center_type, pr.first_subscription_created_at
 FROM live l
 LEFT JOIN last_period lp USING (center_id)
+LEFT JOIN first_start fs USING (center_id)
 LEFT JOIN usage u USING (center_id)
 LEFT JOIN analytics.center_profile pr ON pr.center_id = l.center_id
 """
@@ -187,6 +192,12 @@ def reasons_of(model, row, f, profile=None):
     return " · ".join(out) or NO_REASONS
 
 
+def is_new_customer(row, ref_date):
+    starts = [d.date() if hasattr(d, 'date') else d
+              for d in (row.get('first_start'), row.get('first_subscription_created_at')) if d]
+    return bool(starts) and (ref_date - min(starts)).days < WINDOW_DAYS
+
+
 def compute_health_scores(cursor, ref_date):
     """{center_id: {'score': 0-100, 'reasons': text}} ({'score': None, 'reasons': None} for trials), and a summary per type.
     cursor must return dict rows."""
@@ -202,6 +213,10 @@ def compute_health_scores(cursor, ref_date):
             continue
         kind = type_of(row)
         f = usage_features(row['days_60'], row['days_30'], row['days_prev_30'])
+        # ── A new customer (first subscription less than 60 days ago) has no "month without login" before: it did not exist yet.
+        # ── In the backtest the moments are renewals, so "starts again" never meant onboarding: it does not count for them.
+        if is_new_customer(row, ref_date):
+            f['trend_starts'] = 0.0
         model = kind
         profile = None
         if kind == 'anual':

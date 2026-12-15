@@ -25,7 +25,7 @@ Qué es el health score de un centro, cómo se calcula hoy, qué se ha comprobad
 **Señales**, medidas sobre los 60 días hasta la fecha de referencia:
 - días con login, en tramos: 0, 1-5 y 6-15, frente a 16 o más;
 - caída de uso: los días con login de los últimos 30 días son la mitad o menos que los de los 30 anteriores;
-- vuelta al uso: tras 30 días sin login, vuelve a entrar en los últimos 30.
+- vuelta al uso: tras 30 días sin login, vuelve a entrar en los últimos 30. No cuenta en los clientes nuevos (primera suscripción hace menos de 60 días, según `core.subscriptions` o el perfil): ese mes sin uso es de antes de ser clientes, y en el backtest los momentos son renovaciones.
 - **Solo en anuales:** el riesgo de perfil V1 de Producto (`retention/risk_model.py`, como logit). Si el centro no tiene perfil, se usa el modelo `anual_sin_perfil`.
 
 **Riesgo:** sale de una regresión logística con los pesos de `COEFFICIENTS`, que vienen del bloque "Modelo final" del backtest (sección 3).
