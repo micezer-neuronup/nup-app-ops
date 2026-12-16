@@ -147,5 +147,37 @@ async function applyBillingToSubscriptions({ dryRun = false } = {}) {
   return { changed: result.rowCount };
 }
 
-module.exports = { upsertBillingRows, markBillingDeleted, countBillingRows, refreshProducts, getSyncState, saveSyncState,
+// ────── Billing of one centre (dashboard general, Suscripción card) ─────────────────────────────────────────────────────────────
+// ─── The row of billing.center_billing (same rules as the subscriptions: valid invoices, credit notes and refunded lines out) and
+// ─── the last 5 valid invoices with their products. Zoho only: Stripe centres usually have none (billing_status 'no_invoice').
+// ─── Read-only. Returns null when the centre has no row (unknown centre) and { error } if the query fails.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+async function getCenterBilling(centerId) {
+  try {
+    const summary = await pool.query(
+      `SELECT invoices_count, first_invoice_date::text, last_invoice_date::text, last_invoice_number, last_invoice_eur,
+              last_invoice_status, last_invoice_products, renewals_count, net_invoiced_eur_12m, pending_invoices,
+              pending_invoices_eur, overdue_invoices, pending_payment, paid_until::text, paid_until_platform::text, billing_status
+       FROM billing.center_billing WHERE nup_center_id = $1`, [String(centerId)]);
+    if (!summary.rowCount) return null;
+
+    const invoices = await pool.query(
+      `SELECT i.invoice_number, i.invoice_date::text, ROUND(i.amount_eur, 2) AS amount_eur, i.status, i.category,
+              ROUND(COALESCE(i.credit_note_amount_eur, 0), 2) AS credited_eur,
+              string_agg(DISTINCT a.item_name, ' + ') AS products,
+              MIN(a.service_start)::text AS service_start, MAX(a.service_end)::text AS service_end
+       FROM billing.invoices i
+       LEFT JOIN billing.invoice_items a ON a.invoice_number = i.invoice_number AND a.hubspot_deleted_at IS NULL
+       WHERE i.nup_center_id = $1 AND i.hubspot_deleted_at IS NULL AND i.status NOT IN ('void', 'cancelled', 'draft')
+       GROUP BY i.zoho_invoice_id
+       ORDER BY i.invoice_date DESC NULLS LAST, i.invoice_number DESC
+       LIMIT 5`, [String(centerId)]);
+
+    return { ...summary.rows[0], invoices: invoices.rows };
+  } catch (err) {
+    return { error: err.message };
+  }
+}
+
+module.exports = { getCenterBilling, upsertBillingRows, markBillingDeleted, countBillingRows, refreshProducts, getSyncState, saveSyncState,
                    applyBillingToSubscriptions };

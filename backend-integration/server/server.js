@@ -34,6 +34,7 @@ const { getAnalyticsByCenterId,
 
 const { getSubscriptionByCenterId, 
         processPendingHubspotSyncs  } = require('./db/dbSubscriptions');
+const { getCenterBilling } = require('./db/dbBilling');
 
 const { processSubscriptionUpsert,
         processInvoiceEvent} = require('./services/subscriptionServices');
@@ -197,13 +198,22 @@ app.get('/api/company-data', async (req, res) => {
     
     let analyticsData = null;
     let subscriptionData = null;
+    let billingData = null;
     let upsellOpportunities = [];
 
     if (nupCenterId) {
-      const [analyticsResult, subscriptionResult] = await Promise.all([
+      const [analyticsResult, subscriptionResult, billingResult] = await Promise.all([
         getAnalyticsByCenterId(nupCenterId),
-        getSubscriptionByCenterId(nupCenterId)
+        getSubscriptionByCenterId(nupCenterId),
+        getCenterBilling(nupCenterId)
       ]);
+
+      // ─── Billing of the centre (Zoho invoices): billing.center_billing + last invoices
+      if (billingResult && billingResult.error) {
+        log("WARN", "API", "Billing query failed", { error: billingResult.error });
+      } else {
+        billingData = billingResult;
+      }
 
       if (analyticsResult && analyticsResult.error) {
         log("WARN", "API", "Analytics DB down", { error: analyticsResult.error });
@@ -224,6 +234,7 @@ app.get('/api/company-data', async (req, res) => {
       ...companyData,
       analytics: analyticsData,
       subscription: subscriptionData,
+      billing: billingData,
       upsellOpportunities: upsellOpportunities
     });
 

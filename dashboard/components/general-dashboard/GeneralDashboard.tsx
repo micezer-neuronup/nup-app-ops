@@ -122,6 +122,7 @@ const safeFeatures = Array.isArray(subscriptionData?.features)
         {/* Card 2: Suscripción */}
         <SubscriptionCard
   subscriptionData={subscriptionData}
+  billing={data?.billing}
   currency={currency}
   segment={segment}
   allSubscriptionDays={allSubscriptionDays}
