@@ -21,6 +21,7 @@ import {
   Globe,
   Activity,
 } from "lucide-react";
+import * as Tooltip from "@radix-ui/react-tooltip";
 
 interface CenterInfoCardProps {
   centerId?: string | number;
@@ -47,6 +48,7 @@ const specialtyLabels: Record<string, string> = {
   neurodevelopmental_disorders: "Trastornos del Neurodesarrollo",
   mental_illness: "Enfermedad Mental",
   normal_aging: "Envejecimiento Normal",
+  alzheimer: "Alzheimer",
 };
 
 const MetricRow = ({ icon: Icon, label, value, copyField, color }: any) => {
@@ -117,8 +119,11 @@ export function CenterInfoCard({
   market,
   healthScore,
 }: CenterInfoCardProps) {
-  const formattedSpecialty = specialty && specialtyLabels[specialty] 
-    ? specialtyLabels[specialty] 
+  // ── Unknown values are shown with a capital letter (e.g. a new specialty not in specialtyLabels yet)
+  const specialtyKey = specialty?.trim().toLowerCase();
+  const formattedSpecialty = specialtyKey && specialtyLabels[specialtyKey]
+    ? specialtyLabels[specialtyKey]
+    : specialty ? specialty.trim().charAt(0).toUpperCase() + specialty.trim().slice(1).replace(/_/g, " ")
     : specialty;
 
 
@@ -157,12 +162,34 @@ export function CenterInfoCard({
     <Activity className="h-4 w-4 text-muted-foreground shrink-0" />
     <span className="text-sm font-medium text-muted-foreground shrink-0">Health Score</span>
   </div>
-  <span
-    title="Percentil dentro de su tipo de cliente (anual o mensual): 0 = de los que más riesgo tienen de no renovar, 100 = de los más sanos"
-    className={`text-sm font-semibold px-2.5 py-0.5 rounded-full ${getHealthBadgeColor(score)}`}
-  >
-    {hasScore ? `${score} / 100` : "—"}
-  </span>
+  <Tooltip.Provider delayDuration={150}>
+    <Tooltip.Root>
+      <Tooltip.Trigger asChild>
+        <span className={`cursor-help text-sm font-semibold px-2.5 py-0.5 rounded-full ${getHealthBadgeColor(score)}`}>
+          {hasScore ? `${score} / 100` : "—"}
+        </span>
+      </Tooltip.Trigger>
+      <Tooltip.Portal>
+        <Tooltip.Content
+          side="top"
+          align="end"
+          sideOffset={6}
+          className="z-50 max-w-[260px] rounded-md border bg-popover px-3 py-2 text-xs leading-relaxed text-popover-foreground shadow-md"
+        >
+          {hasScore ? (
+            <>
+              <p className="font-semibold mb-1">Percentil dentro de su tipo de cliente (anual o mensual)</p>
+              <p>Es el % de centros de su tipo con más riesgo de no renovar. 0 = de los que más riesgo tienen; cerca de 100 = de los más sanos.</p>
+              <p className="mt-1 text-muted-foreground">Los motivos están en la propiedad de HubSpot &quot;Health score: motivos&quot;.</p>
+            </>
+          ) : (
+            <p>Sin health score: es un trial o no tiene una suscripción de pago viva.</p>
+          )}
+          <Tooltip.Arrow className="fill-popover" />
+        </Tooltip.Content>
+      </Tooltip.Portal>
+    </Tooltip.Root>
+  </Tooltip.Provider>
         </div>
       </CardContent>
     </Card>

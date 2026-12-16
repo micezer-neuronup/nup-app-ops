@@ -203,5 +203,6 @@ El grupo "todos" da 0,785 en uso. **No es una mejora real:** sale de la variable
 - **Stripe mensual:** usa los pesos mensuales, porque el backtest solo tenía manuales mensuales. Cuando haya datos de renovación de Stripe, habrá que validarlo.
 - **Motivos:** en la propiedad aparte `health_score_reasons`.
 - **Pesos:** en `model.py`, desde el backtest en prod del 15/12/2026.
+- **En prod desde el 15/12/2026:** primer envío a mano con referencia 14/12 (2.109 anuales, 321 mensuales y 49 trials vaciados). Se actualizaron 2.472 empresas; 7 centros no están en HubSpot.
 - **Pendiente:**
   - **Perfil con fecha** (un histórico de `center_profile`), para validar el riesgo de perfil tal y como era en cada momento.
