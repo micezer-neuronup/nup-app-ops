@@ -30,33 +30,8 @@ import {
   Zap,
   Receipt
 } from "lucide-react";
-
-
-// ────── Feature Labels ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-// ─── Mapping of features to readeble name.
-// ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-const featureLabels: Record<string, string> = {
-  activity_all: "Acceso a todas las actividades",
-  adults_digital: "Actividades digitales para adultos",
-  adults_kids_digital: "Actividades digitales para adultos y niños",
-  adults_kids_paper: "Actividades en papel para adultos y niños",
-  adults_paper: "Actividades en papel para adultos",
-  kids_digital: "Actividades digitales para niños",
-  kids_paper: "Actividades en papel para niños",
-  test_all: "Acceso a todos los tests y evaluaciones",
-  employee_4: "Hasta 4 profesionales por centro",
-  extra_employee: "Profesionales adicionales",
-  nup2go: "Acceso a NUP2GO",
-  extra_barranquilla: "Actividades extra Barranquilla",
-  extra_grupo5: "Actividades extra Grupo5",
-  extras_biodonostia: "Actividades extra Biodonostia",
-  extras_ub: "Actividades extra UB",
-  investigacion_biocruces: "Investigación Biocruces",
-  investigacion_demo: "Investigación demo",
-  investigacion_loyola: "Investigación Loyola",
-  proximamente: "Próximamente",
-  testing: "Testing (uso interno)",
-};
+import { BillingSection } from "./BillingSection";
+import { featureLabel, formatShortDate, stateLabel, toneClasses, LIVE_STATES } from "./labels";
 
 
 // ────── Format Date ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -81,124 +56,6 @@ const currencySymbols: Record<string, string> = {
   aud: "$",
   inr: "₹",
 };
-
-
-// ────── Billing (Zoho invoices) ────────────────────────────────────────────────────────────────────────────────────────────────────────
-// ─── billing comes from /api/company-data (billing.center_billing + last 5 invoices). All amounts in EUR, before taxes.
-// ─── Stripe centres usually have no Zoho invoices: billing_status 'no_invoice' and the section says so.
-// ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-const billingStatusLabels: Record<string, { label: string; className: string }> = {
-  up_to_date: { label: "Al día", className: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300" },
-  renewal_due: { label: "Renovación pendiente", className: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300" },
-  expired: { label: "Plan caducado", className: "bg-rose-100 text-rose-800 dark:bg-rose-900/30 dark:text-rose-300" },
-  no_platform: { label: "Sin plan facturado", className: "bg-secondary text-muted-foreground" },
-  no_service_dates: { label: "Sin fechas de servicio", className: "bg-secondary text-muted-foreground" },
-  no_invoice: { label: "Sin facturas en Zoho", className: "bg-secondary text-muted-foreground" },
-};
-
-const invoiceStatusLabels: Record<string, { label: string; className: string }> = {
-  paid: { label: "Pagada", className: "text-emerald-600" },
-  sent: { label: "Pendiente", className: "text-amber-600" },
-  partially_paid: { label: "Pago parcial", className: "text-amber-600" },
-  overdue: { label: "Vencida", className: "text-rose-600" },
-  refunded: { label: "Reembolsada", className: "text-muted-foreground" },
-};
-
-const formatShortDate = (dateStr: string | null | undefined) => {
-  if (!dateStr) return "—";
-  const [y, m, d] = dateStr.slice(0, 10).split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString("es", { day: "numeric", month: "short", year: "numeric" });
-};
-
-const formatEur = (value: string | number | null | undefined) => {
-  if (value === null || value === undefined || value === "") return "—";
-  const n = Number(value);
-  if (!Number.isFinite(n)) return "—";
-  return n.toLocaleString("es", { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + " €";
-};
-
-function BillingSection({ billing, source }: { billing: any; source: string }) {
-  const status = billing?.billing_status || "no_invoice";
-  const statusInfo = billingStatusLabels[status] || { label: status, className: "bg-secondary text-muted-foreground" };
-  const invoices: any[] = billing?.invoices || [];
-  const pending = Number(billing?.pending_invoices || 0);
-  const overdue = Number(billing?.overdue_invoices || 0);
-
-  return (
-    <div className="space-y-3 pt-4 border-t">
-      <div className="flex items-center justify-between">
-        <p className="text-xs text-muted-foreground flex items-center gap-1">
-          <Receipt className="h-3 w-3" /> Facturación (Zoho)
-        </p>
-        <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${statusInfo.className}`}>{statusInfo.label}</span>
-      </div>
-
-      {status === "no_invoice" ? (
-        <p className="text-xs text-muted-foreground">
-          {source === "stripe"
-            ? "Factura por Stripe: el estado de pago es el de la suscripción."
-            : "No hay facturas de este centro en Zoho."}
-        </p>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-2">
-            <div className="space-y-0.5">
-              <p className="text-[11px] text-muted-foreground">Plan pagado hasta</p>
-              <p className="text-sm font-medium">{formatShortDate(billing?.paid_until_platform)}</p>
-            </div>
-            <div className="space-y-0.5">
-              <p className="text-[11px] text-muted-foreground">Pendiente de pago</p>
-              <p className={`text-sm font-medium ${pending > 0 ? (overdue > 0 ? "text-rose-600" : "text-amber-600") : ""}`}>
-                {pending > 0
-                  ? `${formatEur(billing?.pending_invoices_eur)} (${pending} ${pending === 1 ? "factura" : "facturas"}${overdue > 0 ? `, ${overdue} vencida${overdue === 1 ? "" : "s"}` : ""})`
-                  : "Nada pendiente"}
-              </p>
-            </div>
-            <div className="space-y-0.5">
-              <p className="text-[11px] text-muted-foreground">Facturado últimos 12 meses</p>
-              <p className="text-sm font-medium">{formatEur(billing?.net_invoiced_eur_12m)}</p>
-            </div>
-            <div className="space-y-0.5">
-              <p className="text-[11px] text-muted-foreground">Renovaciones</p>
-              <p className="text-sm font-medium">
-                {Number(billing?.renewals_count || 0)}
-                {billing?.first_invoice_date ? <span className="text-muted-foreground font-normal"> · cliente desde {formatShortDate(billing.first_invoice_date)}</span> : null}
-              </p>
-            </div>
-          </div>
-
-          {invoices.length > 0 && (
-            <div className="space-y-1">
-              <p className="text-[11px] text-muted-foreground">Últimas facturas</p>
-              {invoices.map((inv) => {
-                const st = invoiceStatusLabels[inv.status] || { label: inv.status || "—", className: "text-muted-foreground" };
-                const credited = Number(inv.credited_eur || 0) > 0;
-                return (
-                  <div key={inv.invoice_number} className="flex items-start justify-between gap-2 text-xs">
-                    <div className="min-w-0">
-                      <p className="font-medium truncate" title={inv.products || ""}>
-                        {formatShortDate(inv.invoice_date)} · {inv.products || inv.invoice_number}
-                      </p>
-                      <p className="text-[11px] text-muted-foreground">
-                        {inv.invoice_number}
-                        {inv.service_end ? ` · servicio hasta ${formatShortDate(inv.service_end)}` : ""}
-                        {credited ? ` · abonado ${formatEur(inv.credited_eur)}` : ""}
-                      </p>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <p className="font-semibold">{formatEur(inv.amount_eur)}</p>
-                      <p className={`text-[11px] font-medium ${st.className}`}>{st.label}</p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
 
 
 // ────── SubscriptionCard ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -236,7 +93,8 @@ export function SubscriptionCard({
 
   let productItems = [...items];
   const hasNup2go = productItems.some((item: any) => item.product_name === "NUP2GO");
-  if (!hasNup2go && nup2goBalance !== undefined) {
+  // ── NUP2GO only when the centre really uses it (credits): a "0 créditos" row for every centre was noise
+  if (!hasNup2go && nup2goBalance !== undefined && Number(nup2goBalance) > 0) {
     productItems.push({
       product_name: "NUP2GO",
       billing_interval: "month",
@@ -245,7 +103,8 @@ export function SubscriptionCard({
     });
   }
 
-  const isActive = status === "active" || status === "trialing" || status === "trial";
+  const isActive = LIVE_STATES.includes(String(status).toLowerCase());
+  const statusInfo = stateLabel(subscriptionData?.current_state);
   const StatusIcon = isActive ? CheckCircle2 : AlertCircle;
 
   let rawEndDate = null;
@@ -314,12 +173,9 @@ export function SubscriptionCard({
                 <CreditCard className="h-3 w-3" /> Suscripción
               </CardDescription>
               <CardTitle className="text-xl font-semibold mt-1 flex items-center gap-2">
-                <Badge 
-  variant={isActive ? "default" : "destructive"} 
-  className={`uppercase text-[10px] ${isActive ? 'bg-green-600 hover:bg-green-700 text-white border-transparent' : ''}`}
->
-                  <StatusIcon className="h-3 w-3 mr-1" /> {status}
-                </Badge>
+                <span className={`inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full ${toneClasses[statusInfo.tone]}`}>
+                  <StatusIcon className="h-3 w-3 mr-1" /> {statusInfo.label}
+                </span>
               </CardTitle>
             </div>
             <div className="flex items-center gap-2">
@@ -366,7 +222,7 @@ export function SubscriptionCard({
               </div>
             </div>
 
-            <BillingSection billing={billing} source={source} />
+            <BillingSection billing={billing} source={source} compact />
 
             {productList.length > 0 && (
               <div className="space-y-2 pt-4 border-t">
@@ -392,10 +248,9 @@ export function SubscriptionCard({
               <div className="flex flex-wrap gap-2 pb-2">
                 {features.length > 0 ? (
                   features.map((featureKey: string, idx: number) => (
-                    <Badge key={idx} variant="secondary" className="font-normal bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300">
+                    <Badge key={idx} variant="secondary" title={featureKey} className="font-normal bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300">
                       <ShieldCheck className="h-3 w-3 mr-1" />
-                      {featureLabels[featureKey] || featureKey}
-                      <span className="ml-1 text-[10px] opacity-70">({featureKey})</span>
+                      {featureLabel(featureKey)}
                     </Badge>
                   ))
                 ) : (
@@ -455,7 +310,7 @@ export function SubscriptionCard({
             <div className="bg-primary/10 p-2 rounded border border-primary/20 mt-2">
               <p className="text-xs text-primary font-medium flex items-center gap-1"><Zap className="h-3 w-3"/> Gestión</p>
               <p className="text-xs text-muted-foreground mt-1">
-                El botón "Gestionar" se podrá usar más adelante por el respectivo responsable de la suscripción. Actualmente abre una modal en desarrollo.
+                "Gestionar" abre todas las suscripciones del centro (la actual y las anteriores) con sus productos, módulos, la facturación de Zoho y NUP2GO. Por ahora es de solo consulta.
               </p>
             </div>
           </CardContent>

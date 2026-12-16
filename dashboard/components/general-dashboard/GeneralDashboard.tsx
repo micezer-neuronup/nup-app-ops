@@ -148,6 +148,7 @@ const safeFeatures = Array.isArray(subscriptionData?.features)
         onOpenChange={setSubscriptionModalOpen}
         currency={currency}
         subscriptionData={subscriptionData}
+        billing={data?.billing}
         nup2goBalance={nup2goBalance}
         nup2goPatients={nup2goPatients}
         lastNup2goAssignment={lastNup2goAssignment}
